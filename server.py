@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
+import ui_socket
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -131,8 +133,8 @@ class Handler(BaseHTTPRequestHandler):
         parts=[unquote(i) for i in url.path[5:].strip('/').split('/')]
         query=dict(parse_qsl(url.query,keep_blank_values=True,max_num_fields=60))
         method='GET' if self.command=='HEAD' else self.command
-        if parts == ['ui-version'] and method == 'GET':
-            return self.payload(200, frontend_versions())
+        if parts == ['updates']:
+            return ui_socket.subscribe(self)
         if parts==['status'] and method=='GET':
             with ai_config.for_database(self.server.db_path):
                 return self.payload(200,{'openai_configured':ai_config.settings()['configured'], 'edition':'local', 'version':release_version()})
@@ -308,7 +310,9 @@ def main():
     initialize(args.db)
     with ArchiveServer(('127.0.0.1',args.port),Handler) as app:
         app.db_path=args.db
-        stop=threading.Event()
+        stop=app.update_stop=threading.Event()
+        app.ui_version = frontend_versions()
+        next_scan = time.monotonic() + 1
         app.daemon_threads = False
         app.timeout = 0.5
         worker = threading.Thread(target=background, args=(args.db, stop), daemon=True)
@@ -319,6 +323,12 @@ def main():
         try:
             while backend_version() == version:
                 app.handle_request()
+                if time.monotonic() >= next_scan:
+                    next_scan = time.monotonic() + 1
+                    try:
+                        app.ui_version = frontend_versions()
+                    except (OSError, ValueError, KeyError, IndexError):
+                        pass  # Editor may still be writing the release metadata.
             print('检测到服务代码更新，正在重载…', flush=True)
             stop.set()
             worker.join()

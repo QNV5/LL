@@ -19,28 +19,58 @@ function offerReload() {
   document.body.append(prompt);
 }
 
-async function check() {
-  try {
-    const response = await fetch('/api/ui-version', {cache: 'no-store'});
-    if (!response.ok) return;
-    const next = await response.json();
-    if (version && next.style !== version.style) {
-      for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
-        const url = new URL(link.href);
-        url.searchParams.set('v', next.style);
-        link.href = url.href;
-      }
+function apply(next) {
+  if (version && next.style !== version.style) {
+    for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
+      const url = new URL(link.href);
+      url.searchParams.set('v', next.style);
+      link.href = url.href;
     }
-    if (version && next.page !== version.page) {
-      if (edited || document.querySelector('dialog[open]')) offerReload();
-      else { location.reload(); return; }
-    }
-    version = next;
-    await showReleaseNotice(next.version);
-  } catch {
-    // A local service restart can briefly interrupt polling.
-  } finally {
-    setTimeout(check, 2000);
   }
+  if (version && next.page !== version.page) {
+    if (edited || document.querySelector('dialog[open]')) offerReload();
+    else { location.reload(); return; }
+  }
+  version = next;
+  showNotice();
 }
-check();
+
+let showing = false;
+async function showNotice() {
+  if (!version || showing) return;
+  showing = true;
+  try { await showReleaseNotice(version.version); }
+  catch (err) { console.warn('更新日志读取失败', err); }
+  finally { showing = false; }
+}
+document.addEventListener('visibilitychange', showNotice);
+document.addEventListener('close', showNotice, true);
+
+let socket, retry, delay = 500;
+function connect() {
+  if (socket) return;
+  const url = new URL('/api/updates', location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const current = socket = new WebSocket(url);
+  current.onmessage = ({data}) => {
+    if (socket !== current) return;
+    const {type, payload} = JSON.parse(data);
+    if (!['snapshot', 'update'].includes(type) || !payload?.version || !payload.style || !payload.page) return;
+    delay = 500;
+    apply(payload);
+  };
+  current.onclose = () => {
+    if (socket !== current) return;
+    socket = null;
+    retry = setTimeout(connect, delay);
+    delay = Math.min(delay * 2, 15000);
+  };
+}
+window.addEventListener('pagehide', () => {
+  clearTimeout(retry);
+  const current = socket;
+  socket = null;
+  current?.close();
+});
+window.addEventListener('pageshow', connect);
+connect();
