@@ -1,3 +1,4 @@
+import {timelinePage, bindTimeline} from './timeline.js';
 import { bindIllustrations } from './illustrations.js';
 import { wireCharacterFilters } from './character-filter.js';
 import { textDiff } from "./text-diff.js";
@@ -66,12 +67,13 @@ export const labels = {
   ai: { offline: "本地规则分析", openai: "AI 接口分析", off: "关闭分析" },
 };
 const navs = {
-  characters: ["◉", "角色档案"],
-  stories: ["≡", "剧情资料"],
+  characters: ["◉", "角色"],
+  stories: ["≡", "剧情"],
   assets: ["▧", "媒体库"],
-  relations: ["⌘", "关系图谱"],
-  suggestions: ["✧", "分析与审核"],
-  search: ["⌕", "项目检索"],
+  timeline: ["◷", "世界时间线"],
+  relations: ["⌘", "图谱"],
+  suggestions: ["✧", "分析"],
+  search: ["⌕", "检索"],
   trash: ["▢", "回收站"],
   settings: ["⚙", "项目设置"],
 };
@@ -257,7 +259,7 @@ function route() {
 function sidebar() {
   const s = $("#side");
   const groups = [
-    ["创作资料", ["characters", "stories", "assets"]],
+    ["创作资料", ["characters", "stories", "timeline", "assets"]],
     ["分析与检索", ["relations", "suggestions", "search"]],
     ["项目管理", ["settings", "trash"]],
   ];
@@ -429,7 +431,7 @@ function characterList() {
     );
   return (
     heading(
-      "角色档案",
+      "角色",
       editAllowed() ? btn("＋ 新增角色", "edit-char", "", "primary") : "",
     ) +
     (editAllowed() && !state.chars.length && !state.stories.length && !state.assets.length
@@ -465,7 +467,7 @@ function characterList() {
           state.chars.length ? "没有匹配的角色" : "还没有角色",
           state.chars.length
             ? "调整搜索词或筛选条件。"
-            : "先建立角色档案，再补充设定、媒体和角色关系。",
+            : "先建立角色，再补充设定、媒体和角色关系。",
         ))
   );
 }
@@ -482,6 +484,7 @@ async function characterPage() {
   const c = await projectAPI("/characters/" + seg(state.id));
   const tabs = {
     profile: "档案",
+    timeline: "个人时间线",
     stories: "涉及剧情",
     assets: "媒体",
     relations: "角色关系",
@@ -501,6 +504,7 @@ async function characterPage() {
         btn(v, "char-tab", key, key === state.tab ? "selected" : ""),
       )
       .join("")}</div>`;
+  if (state.tab === "timeline") return bar + await timelinePage(c.id);
   if (state.tab === "history")
     return bar + (await historyList("characters", c));
   if (state.tab === "stories")
@@ -573,7 +577,7 @@ async function editCharacter(id) {
         id ? "PATCH" : "POST",
         data,
       );
-      notify("角色档案已保存");
+      notify("角色已保存");
       go("characters", saved.id);
     },
   );
@@ -597,7 +601,7 @@ async function storyPage() {
     );
     return (
       heading(
-        "剧情资料",
+        "剧情",
         editAllowed() ? btn("＋ 新增剧情", "edit-story", "", "primary") : "",
       ) +
       searchBar("搜索剧情标题、摘要或正文",
@@ -621,8 +625,7 @@ async function storyPage() {
       : "");
   return (
     heading(s.name, controls) +
-    `<section class="panel"><h3>${esc(labels.story[s.kind])}</h3><p class="prose">${esc(s.summary)}</p><div class="prose">${esc(s.content)}</div><h3>涉及角色</h3><div class="actions" data-person-list>${(s.character_ids || []).map((id) => btn(displayName(state.chars.find((c) => c.id === id)), "char", id)).join("") || "暂无"}</div></section>${placeSection}<section class="panel"><h2>场景媒体</h2>${editAllowed()?btn("上传场景素材","upload"):""}${mediaGrid(state.assets.filter(a=>a.story_ids?.includes(s.id)))}</section><h2>文本版本</h2>` +
-    (await historyList("stories", s))
+    `<div class="story-detail-cards"><section class="panel"><h3>${esc(labels.story[s.kind])}</h3><p class="prose">${esc(s.summary)}</p><div class="prose">${esc(s.content)}</div><h3>涉及角色</h3><div class="actions" data-person-list>${(s.character_ids || []).map((id) => btn(displayName(state.chars.find((c) => c.id === id)), "char", id)).join("") || "暂无"}</div></section>${placeSection}<section class="panel"><h2>场景媒体</h2>${editAllowed()?btn("上传场景素材","upload"):""}${mediaGrid(state.assets.filter(a=>a.story_ids?.includes(s.id)))}</section><section aria-label="文本版本"><h2>文本版本</h2>${await historyList("stories", s)}</section></div>`
   );
 }
 
@@ -910,8 +913,7 @@ function mediaPage() {
             btn("移至回收站", "delete-asset", a.id, "danger")
           : ""),
     ) +
-    mediaPreview(a, true) +
-    `<section class="panel"><p>${esc(a.name)} · ${esc(labels.media[a.category])} · ${esc((a.size / 1024).toFixed(1))} KB</p>${a.outfit ? `<p><strong>服装</strong> ${esc(a.outfit)}</p>` : ""}<h3>关联角色</h3><div class="actions" data-person-list>${a.character_ids.map((id) => btn(displayName(state.chars.find((c) => c.id === id)), "char", id)).join("") || "项目共享"}</div><p><a class="button" download="${esc(a.name)}" href="${safeMediaURL(a)}">下载原文件</a></p></section>`
+    `<div class="media-detail"><div class="media-detail-stage">${mediaPreview(a, true)}</div><section class="panel media-detail-info"><h2>素材信息</h2><dl><dt>文件名</dt><dd>${esc(a.name)}</dd><dt>类别</dt><dd>${esc(labels.media[a.category])}</dd><dt>大小</dt><dd>${esc((a.size / 1024).toFixed(1))} KB</dd>${a.outfit ? `<dt>服装</dt><dd>${esc(a.outfit)}</dd>` : ""}</dl><section class="media-associations"><h3>关联角色</h3><div class="actions" data-person-list>${a.character_ids.map(id => btn(displayName(state.chars.find(c => c.id === id)), "char", id)).join("") || "项目共享"}</div></section><section class="media-associations"><h3>关联剧情</h3><div class="actions">${(a.story_ids || []).map(id => btn(state.stories.find(s => s.id === id)?.name || "剧情", "story", id)).join("") || "暂无"}</div></section><div class="media-download"><a class="button" download="${esc(a.name)}" href="${safeMediaURL(a)}">下载原文件</a></div></section></div>`
   );
 }
 register("asset", (id) => go("assets", id));
@@ -1057,7 +1059,7 @@ async function searchPage() {
       ? `<div class="pagination">${state.page > 1 ? btn("上一页", "page", state.page - 1) : ""}<span>第 ${state.page} 页</span>${rows.length > 30 ? btn("下一页", "page", state.page + 1) : ""}</div>`
       : "";
   return (
-    heading("项目检索") +
+    heading("检索") +
     searchBar("在角色、剧情与媒体中搜索") +
     (state.query
       ? (rows.length
@@ -1246,6 +1248,7 @@ async function settingsPage() {
 }
 const views = {
   characters: characterPage,
+  timeline: timelinePage,
   stories: storyPage,
   assets: mediaPage,
   relations: relationPage,
@@ -1258,6 +1261,7 @@ register("edit-relation", relationEditor);
 register("reanalyze", reanalyze);
 bindRelationActions();
 bindIllustrations();
+bindTimeline();
 $("#project-add").onclick = () =>
   projectForm(true).catch((error) => notify(error.message));
 refresh();

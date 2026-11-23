@@ -86,7 +86,7 @@ function relationRows(rows) {
   if (!rows.length)
     return empty(
       "尚无已确认关系",
-      "可以手动新增关系，也可以在「分析与审核」中确认建议。",
+      "可以手动新增关系，也可以在「分析」中确认建议。",
     );
   return `<div class="row-list">${rows.map((r) => `<article class="panel"><div class="bar"><h3>${esc(pairLabel(r))}</h3><span class="chip">${esc(types()[r.type])}</span></div><p>${esc(times[r.temporal_status])} · 强度 ${esc(r.strength)} / 5 · ${r.origin === "manual" ? "手动维护" : "审核确认"}</p><p class="prose">${esc(r.description)}</p>${evidence(r)}<div class="actions">${btn("查看" + name(r.source_id), "char", r.source_id)}${btn("查看" + name(r.target_id), "char", r.target_id)}${editAllowed() ? btn("编辑", "edit-relation", r.id) + btn("删除关系", "remove-relation", r.id, "danger") : ""}</div></article>`).join("")}</div>`;
 }
@@ -143,7 +143,7 @@ export async function relationPage() {
       .slice(0, 24);
   return (
     heading(
-      "关系图谱",
+      "图谱",
       editAllowed() && state.chars.length >= 2
         ? btn("＋ 新增关系", "edit-relation", "", "primary")
         : "",
@@ -250,7 +250,7 @@ export async function relationEditor(id) {
 }
 export async function reanalyze(id) {
   await projectAPI("/characters/" + seg(id) + "/analysis", "POST", {});
-  notify("分析任务已排队，请在「分析与审核」查看进度");
+  notify("分析任务已排队，请在「分析」查看进度");
   await refresh();
 }
 export async function suggestionReview() {
@@ -267,10 +267,10 @@ export async function suggestionReview() {
     ? `<div class="row-list">${filtered.map((r) => `<article class="panel"><div class="bar"><h3>${esc(pairLabel(r))}</h3><span class="chip">${esc(statuses[r.status])}</span></div><p>${esc(types()[r.type])} · ${esc(times[r.temporal_status])} · 强度 ${esc(r.strength)} / 5 · ${esc(labels.ai[r.provider] || r.provider)}</p><p class="prose">${esc(r.description)}</p>${evidence(r)}${correctedResult(r)}${r.status === "pending" && editAllowed() ? `<div class="actions">${btn("审核并确认", "accept-suggestion", r.id, "primary")}${btn("拒绝建议", "reject-suggestion", r.id)}</div>` : ""}</article>`).join("")}</div>`
     : empty(
         "没有符合条件的建议",
-        "可从角色档案或剧情详情发起分析。",
+        "可从角色或剧情详情发起分析。",
       );
   return (
-    heading("分析与审核", btn("刷新进度", "reload")) +
+    heading("分析", btn("刷新进度", "reload")) +
     `<div class="toolbar"><label>涉及角色 <select data-onchange="reviewMember">${options({"":"全部角色", ...names()}, member)}</select></label><label>建议状态 <select data-onchange="suggestStatus">${options({ "": "全部状态", ...statuses }, state.suggestStatus)}</select></label><small>项目模式 · ${esc(labels.ai[state.project.ai_mode])}</small></div>` +
     list +
     "<h2>最近分析任务</h2>" +

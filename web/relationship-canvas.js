@@ -35,7 +35,7 @@ class RelationshipCanvas extends HTMLElement {
   connectedCallback() {
     const {nodes, edges, groupByWork} = JSON.parse(this.dataset.graph);
     if (!nodes.length) { this.textContent = '暂无符合条件的角色。'; return; }
-    this.innerHTML = `<div class="actions"><button type="button" data-zoom="0.8">缩小</button><output></output><button type="button" data-zoom="1.25">放大</button><button type="button" class="reset-view">重置视图</button></div><canvas aria-label="角色关系图谱"></canvas><small>拖动角色调整位置，拖动空白处移动视图。点击角色或关系查看详情。</small><p class="canvas-detail" role="status"></p><details><summary>角色与关系列表</summary><div class="actions"></div></details>`;
+    this.innerHTML = `<div class="actions"><button type="button" data-zoom="0.8">缩小</button><output></output><button type="button" data-zoom="1.25">放大</button><button type="button" class="reset-view">重置视图</button></div><canvas aria-label="角色图谱"></canvas><small>拖动角色调整位置，拖动空白处移动视图。点击角色或关系查看详情。</small><p class="canvas-detail" role="status"></p><details><summary>角色与关系列表</summary><div class="actions"></div></details>`;
     const canvas = this.querySelector('canvas'), ctx = canvas.getContext('2d');
     const detail = this.querySelector('.canvas-detail'), output = this.querySelector('output');
     const byId = new Map(nodes.map(n => [n.id, n]));
@@ -57,7 +57,7 @@ class RelationshipCanvas extends HTMLElement {
       if (byId.get(item.id) === item) {
         const link = document.createElement('a');
         link.href = '/#' + encodeURIComponent(item.project_id) + '/characters/' + encodeURIComponent(item.id);
-        link.textContent = '打开角色档案';
+        link.textContent = '打开角色';
         detail.replaceChildren(personText(item) + '　', link);
       } else detail.textContent = [edgeText(item), item.work, item.description].filter(Boolean).join(' · ');
       paint();

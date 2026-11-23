@@ -2,16 +2,25 @@
 import hashlib
 import io
 import json
+import re
+from datetime import datetime, timezone, timedelta
 import tempfile
 import zipfile
 from contextlib import contextmanager
 
 import core
 import media
+import timeline
 import relations
 from common import Error
 
 MAX_PACKAGE = 512 * media.MIB
+
+
+def export_filename(name):
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', '_', name).strip(' .')[:120] or '项目'
+    stamp = datetime.now(timezone(timedelta(hours=8))).strftime('%Y%m%d_%H%M%S')
+    return f'{safe}_{stamp}.zip'
 
 
 @contextmanager
@@ -28,6 +37,7 @@ def export_project(db, project_id):
     manifest['relations'] = relations.handle(db,'GET',['projects',project_id,'relationships'],{})
     if not isinstance(manifest['relations'],list): raise Error(500,'无法导出关系')
     manifest['relations']=[{k:r[k] for k in ('source_id','target_id','type','description','strength','temporal_status') if k in r} for r in manifest['relations']]
+    manifest['timeline'] = timeline.listing(db,project_id)
     manifest['assets'] = []
     with tempfile.TemporaryFile() as output:
         with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_STORED) as bundle:
@@ -40,7 +50,7 @@ def export_project(db, project_id):
                 with db.blobopen('asset_files','content',row['file_id'],readonly=True) as blob, bundle.open('files/'+row['hash'],'w') as target:
                     while chunk:=blob.read(media.MIB): target.write(chunk)
                 written.add(row['hash'])
-            raw=json.dumps(manifest,ensure_ascii=False).encode()
+            raw=json.dumps(manifest,ensure_ascii=False).encode('utf-8')
             if len(raw)>16*media.MIB: raise Error(413,'清单过大，请使用完整数据库备份')
             bundle.writestr('manifest.json',raw)
         if output.tell()>MAX_PACKAGE: raise Error(413,'分享包过大，请使用完整数据库备份')
@@ -65,6 +75,11 @@ def _read_manifest(bundle):
     story_ids = {r['id'] for r in m['stories']}
     if len(story_ids) != len(m['stories']) or any(not set(a.get('story_ids', [])).issubset(story_ids) for a in m['assets']):
         raise Error(422, '剧情引用无效')
+    events=m.get('timeline',[])
+    if not isinstance(events,list) or len(events)>10000 or any(not isinstance(e,dict) or
+            (e.get('story_id') and e['story_id'] not in story_ids) or
+            not set(e.get('character_ids',[])).issubset(ids) for e in events):
+        raise Error(422,'时间线引用无效')
     allowed={'manifest.json'}
     for r in m['assets']:
         key=r['hash']; member='files/'+key
@@ -105,6 +120,10 @@ def receive(db, stream, size, commit):
                     data={k:row[k] for k in core.STORY if k in row}
                     data['character_ids']=[ids[i] for i in row.get('character_ids',[])]
                     story_ids[row['id']] = core.handle(db,'POST',['projects',p,'stories'],data)['id']
+                for event in m.get('timeline',[]):
+                    timeline.handle(db,'POST',['projects',p,'timeline'],{**event,
+                        'story_id': story_ids.get(event.get('story_id')),
+                        'character_ids':[ids[c] for c in event.get('character_ids',[])]})
                 for row in m['assets']:
                     with bundle.open('files/'+row['hash']) as stream:
                         asset=media.upload(db,p,row,stream,row['size'])

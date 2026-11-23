@@ -1,4 +1,36 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>资料包导入导出 · 角色档案库</title><link rel="stylesheet" href="/style.css"><script type="module" src="/exchange.js"></script><script type="module" src="/live-update.js"></script></head>
-<body><header class="site-head"><strong>角色档案库</strong><a href="/">返回工作区</a></header><main style="max-width:760px;margin:auto;padding:30px"><h1>资料包导入导出</h1>
-<section><h2>导出项目</h2><p>分享包包含当前有效的角色、剧情、正式关系和媒体。私密备注、历史版本与审核记录仅保存在完整数据库备份中。</p><label>项目 <select id="projects"></select></label> <button id="download">下载 ZIP</button></section>
-<section><h2>导入为新项目</h2><p>先查看资料数量，再创建独立副本。新项目默认关闭自动分析。</p><input id="file" type="file" accept=".zip,application/zip"><button id="preview">预览</button><p id="summary" aria-live="polite"></p><button id="commit" disabled>确认导入</button></section><p id="feedback" role="status"></p></main></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>资料包导入导出 · 角色档案库</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/exchange.js"></script>
+  <script type="module" src="/live-update.js"></script>
+</head>
+<body>
+  <header class="site-head"><strong class="brand">角色档案库</strong><a class="button head-action" href="/">返回工作区</a></header>
+  <main class="exchange-main">
+    <div class="page-head"><div><p class="overline">资料管理</p><h1>资料包导入导出</h1></div></div>
+    <p class="exchange-intro">将作品打包分享，或从资料包建立新的项目。</p>
+    <div class="exchange-cards">
+      <section class="panel">
+        <p class="overline">导出</p><h2>打包当前作品</h2>
+        <p>包含角色、剧情、时间线、正式关系和媒体。</p>
+        <label class="field" for="projects">选择项目<select id="projects"></select></label>
+        <button class="primary" id="download" disabled>下载 ZIP 资料包</button>
+        <p class="muted">文件以「项目名称_日期_时间.zip」命名，使用 UTF-8 编码。</p>
+      </section>
+      <section class="panel">
+        <p class="overline">导入</p><h2>从资料包创建项目</h2>
+        <p>先预览内容，再确认创建独立副本。新项目默认关闭自动分析。</p>
+        <label class="field" for="file">选择 ZIP 资料包<input id="file" type="file" accept=".zip,application/zip"></label>
+        <div class="actions"><button id="preview">预览资料</button><button class="primary" id="commit" disabled>确认导入</button></div>
+        <p id="summary" class="exchange-result" aria-live="polite"></p>
+      </section>
+    </div>
+    <p id="feedback" class="exchange-result" role="status"></p>
+    <section class="panel exchange-note"><h2>需要保留完整创作记录？</h2><p>私密备注、历史版本与审核记录仅包含在整库备份中，可前往项目设置创建备份。</p></section>
+  </main>
+</body>
+</html>

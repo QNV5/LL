@@ -107,7 +107,7 @@ async function show() {
   ${sourceCatalog(works, sources)}
   <section class="panel"><h2>跨作品登场</h2>${appearances.length ? `<ul class="appearance-list">${appearances.map(a=>`<li>${esc(a.name)}（${esc(works[a.source])}）登场于《${esc(works[a.target])}》</li>`).join('')}</ul>` : '<p>暂无登场记录。</p>'}
   ${chars.length && Object.keys(works).length>1 ? `<form id="appearance" class="actions"><label>原作角色 <select name="character">${chars.map((s,i)=>option(i,works[s.project_id]+' · '+s.name)).join('')}</select></label><label>登场作品 <select name="target"></select></label><button>登记登场</button></form>` : '<p>登记需要两部可用作品及至少一个角色。</p>'}</section>
-  <section class="panel"><h2>组内角色关系图谱</h2><div id="group-graph">正在读取成员作品的关系…</div></section>
+  <section class="panel"><h2>组内角色图谱</h2><div id="group-graph">正在读取成员作品的关系…</div></section>
 
   <section class="panel"><h2>组内分析报告</h2>${reports.map(r=>`<article><small>${esc(r.created_at)}</small><div class="report-body">${renderReport(r.summary)}</div><details><summary>查看来源（${r.sources.length}）</summary><ul>${r.sources.map(s=>`<li>${esc(s.project)} · ${kindLabel(s.kind)} · ${esc(s.name)}（版本 ${esc(s.revision)}）</li>`).join('')}</ul></details></article>`).join('') || '<p>暂无报告。</p>'}</section>`;
   wireCharacterFilters(out);
@@ -128,7 +128,7 @@ async function show() {
   }
   bind($('#analysis'), async f => {
     const refs=f.getAll('source').map(i=>sources[i]);
-    if (!refs.length || refs.length>40) throw new Error('请选择 1 至 40 项角色或剧情资料');
+    if (!refs.length || refs.length>40) throw new Error('请选择 1 至 40 项角色或剧情');
     const progress=$('#progress'); progress.textContent=' 正在分析…';
     try { await save('analyze',{sources:refs.map(({id,kind,project_id})=>({id,kind,project_id}))}); }
     finally { progress.textContent=''; }

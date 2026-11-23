@@ -16,9 +16,10 @@ import ui_socket
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit, quote
 
 import core
+import timeline
 import backups
 import illustration
 import ai_config
@@ -73,6 +74,7 @@ def initialize(path):
     with closing(connect(path)) as db, db:
         db.execute('PRAGMA journal_mode=WAL')
         core.init(db)
+        timeline.init(db)
         media.init(db)
         relations.init(db)
         work_groups.init(db)
@@ -149,6 +151,12 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ['backups', 'run'] and method == 'POST':
                 return self.payload(200, backups.run(self.server.db_path))
             raise Error(405, '不支持此操作')
+        if len(parts)==4 and parts[0]=='projects' and parts[2:]==['timeline','analyze'] and method=='POST':
+            if self.headers.get_content_type()!='application/json': raise Error(415,'需要 JSON 请求')
+            body=json.loads(self.rfile.read(self.length(8192)))
+            if not isinstance(body,dict): raise Error(400,'请求格式无效')
+            with closing(connect(self.server.db_path)) as db, ai_config.for_database(self.server.db_path):
+                return self.payload(200,timeline.analyze(db,parts[1],body))
         if len(parts)==3 and parts[0]=='projects' and parts[2]=='illustration-prompt' and method=='POST':
             if self.headers.get_content_type()!='application/json': raise Error(415, '需要 JSON 请求')
             body = json.loads(self.rfile.read(self.length(256*1024)))
@@ -232,7 +240,8 @@ class Handler(BaseHTTPRequestHandler):
                 with exchange.export_project(db,parts[1]) as archive:
                     self.send_response(200)
                     self.send_header('Content-Type','application/zip')
-                    self.send_header('Content-Disposition','attachment; filename="character-archive.zip"')
+                    filename = exchange.export_filename(core.get_project(db,parts[1])['name'])
+                    self.send_header('Content-Disposition', 'attachment; filename="project-export.zip"; filename*=UTF-8\'\'' + quote(filename, safe=''))
                     self.send_header('Content-Length',str(os.fstat(archive.fileno()).st_size))
                     self.end_headers()
                     if self.command!='HEAD': shutil.copyfileobj(archive,self.wfile,media.MIB)
@@ -252,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length)) if length else {}
                     if not isinstance(body,dict): raise Error(400,'请求必须是 JSON 对象')
                     db.execute('BEGIN IMMEDIATE')
-                for module in (work_groups,media,relations,core):
+                for module in (timeline,work_groups,media,relations,core):
                     result=module.handle(db,method,parts,body)
                     if result is not NotImplemented: break
                 else: raise Error(404,'接口不存在')
