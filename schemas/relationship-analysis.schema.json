@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["relationships"],
+  "properties": {
+    "relationships": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["source_id", "target_id", "type", "description", "strength", "temporal_status", "evidence_id", "quote"],
+      "properties": {
+        "source_id": {"type": "string"}, "target_id": {"type": "string"},
+        "type": {"type": "string", "enum": ["friend", "relative", "enemy", "romantic_partner", "ally", "rival", "mentor_of", "protects", "crush_on", "commands", "employs", "trusts"]},
+        "description": {"type": "string"}, "strength": {"type": "integer"},
+        "temporal_status": {"type": "string", "enum": ["current", "past", "future", "unknown"]},
+        "evidence_id": {"type": "string"}, "quote": {"type": "string"}
+      }
+    }}
+  }
+}

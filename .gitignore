@@ -1,0 +1,21 @@
+/data/
+__pycache__/
+*.pyc
+.env
+
+# Local credentials, archive databases and exports
+.env.*
+!.env.example
+*.ai.json
+*.image.json
+*.backup.json
+*.sqlite*
+*.db
+*.db-*
+*.pem
+*.key
+*.pfx
+*.zip
+/backups/
+/exports/
+*.log

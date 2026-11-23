@@ -1,0 +1,120 @@
+"""Share current public project records and media as a portable ZIP."""
+import hashlib
+import io
+import json
+import tempfile
+import zipfile
+from contextlib import contextmanager
+
+import core
+import media
+import relations
+from common import Error
+
+MAX_PACKAGE = 512 * media.MIB
+
+
+@contextmanager
+def export_project(db, project_id):
+    db.execute('BEGIN')
+    project = core.get_project(db, project_id)
+    manifest = {'schema_version': 1, 'project': {k: project[k] for k in ('name', 'description', 'type', 'custom_options')}}
+    for table, fields in core.FIELDS.items():
+        records = []
+        for row in db.execute(f'SELECT id FROM {table} WHERE project_id=? AND deleted_at IS NULL', (project_id,)):
+            item = core._with_links(db, table, core.entity(db, table, project_id, row[0]))
+            records.append({k: item[k] for k in ('id', *fields, 'character_ids') if k in item and k != 'notes'})
+        manifest[table] = records
+    manifest['relations'] = relations.handle(db,'GET',['projects',project_id,'relationships'],{})
+    if not isinstance(manifest['relations'],list): raise Error(500,'无法导出关系')
+    manifest['relations']=[{k:r[k] for k in ('source_id','target_id','type','description','strength','temporal_status') if k in r} for r in manifest['relations']]
+    manifest['assets'] = []
+    with tempfile.TemporaryFile() as output:
+        with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_STORED) as bundle:
+            written=set()
+            for row in db.execute('SELECT a.*,f.hash FROM assets a JOIN asset_files f ON f.id=a.file_id WHERE a.project_id=? AND a.deleted_at IS NULL',(project_id,)):
+                asset=media.describe(db,row)
+                manifest['assets'].append({k:asset[k] for k in ('name','title','category','hash','size','character_ids','story_ids','outfit')})
+                if row['hash'] in written: continue
+                if output.tell()+row['size']>MAX_PACKAGE: raise Error(413,'分享包过大，请使用完整数据库备份')
+                with db.blobopen('asset_files','content',row['file_id'],readonly=True) as blob, bundle.open('files/'+row['hash'],'w') as target:
+                    while chunk:=blob.read(media.MIB): target.write(chunk)
+                written.add(row['hash'])
+            raw=json.dumps(manifest,ensure_ascii=False).encode()
+            if len(raw)>16*media.MIB: raise Error(413,'清单过大，请使用完整数据库备份')
+            bundle.writestr('manifest.json',raw)
+        if output.tell()>MAX_PACKAGE: raise Error(413,'分享包过大，请使用完整数据库备份')
+        output.seek(0);yield output
+
+
+def _read_manifest(bundle):
+    files=bundle.infolist()
+    if len(files)>10002 or sum(f.file_size for f in files)>MAX_PACKAGE or len({f.filename for f in files})!=len(files): raise Error(422,'数据包超出限制或包含重名文件')
+    if 'manifest.json' not in bundle.namelist() or bundle.getinfo('manifest.json').file_size>16*media.MIB: raise Error(422,'数据包清单缺失或过大')
+    m=json.loads(bundle.read('manifest.json'))
+    if not isinstance(m,dict) or m.get('schema_version')!=1 or not isinstance(m.get('project'),dict): raise Error(422,'无法识别数据包版本')
+    for key in ('characters','stories','relations','assets'):
+        if not isinstance(m.get(key),list) or len(m[key])>10000 or any(not isinstance(r,dict) for r in m[key]): raise Error(422,'清单列表无效')
+    custom = m['project'].get('custom_options', {})
+    if not isinstance(custom, dict) or any(category not in core.OPTION_LABELS or not isinstance(entries, dict)
+            or any(not isinstance(name, str) or code != 'custom:' + name for code, name in entries.items())
+            for category, entries in custom.items()):
+        raise Error(422, '项目自定义选项格式无效')
+    ids={r['id'] for r in m['characters']}
+    if len(ids)!=len(m['characters']) or not all(isinstance(i,str) for i in ids): raise Error(422,'角色编号重复或无效')
+    story_ids = {r['id'] for r in m['stories']}
+    if len(story_ids) != len(m['stories']) or any(not set(a.get('story_ids', [])).issubset(story_ids) for a in m['assets']):
+        raise Error(422, '剧情引用无效')
+    allowed={'manifest.json'}
+    for r in m['assets']:
+        key=r['hash']; member='files/'+key
+        if len(key)!=64 or any(i not in '0123456789abcdef' for i in key) or member not in bundle.namelist(): raise Error(422,'媒体引用无效')
+        if bundle.getinfo(member).file_size!=r['size']: raise Error(422,'媒体大小不匹配')
+        allowed.add(member)
+    if allowed!=set(bundle.namelist()): raise Error(422,'数据包含未声明的文件')
+    for row in [*m['stories'],*m['assets']]:
+        if not set(row.get('character_ids',[])).issubset(ids): raise Error(422,'绑定角色缺失')
+    for row in m['relations']:
+        if not {row['source_id'],row['target_id']}.issubset(ids): raise Error(422,'关系端点缺失')
+    return m
+
+
+def receive(db, stream, size, commit):
+    if not size or size>MAX_PACKAGE: raise Error(413,'数据包大小无效')
+    try:
+        with tempfile.TemporaryFile() as temp:
+            remaining=size
+            while remaining:
+                chunk=stream.read(min(remaining,media.MIB))
+                if not chunk: raise Error(400,'上传中断')
+                temp.write(chunk); remaining-=len(chunk)
+            with zipfile.ZipFile(temp) as bundle:
+                m=_read_manifest(bundle)
+                if not commit:
+                    return {'name':m['project']['name'],**{k:len(m[k]) for k in ('characters','stories','assets','relations')}}
+                db.execute('BEGIN IMMEDIATE')
+                project=core.handle(db,'POST',['projects'],{**{k:m['project'].get(k,'') for k in ('name','description','type')},'ai_mode':'off'})
+                p=project['id']; ids={}; story_ids={}
+                for category, entries in m['project'].get('custom_options', {}).items():
+                    for name in entries.values():
+                        core.add_project_option(db, p, category, name)
+                for row in m['characters']:
+                    data={k:row[k] for k in core.CHAR if k in row and k!='notes'}
+                    ids[row['id']]=core.handle(db,'POST',['projects',p,'characters'],data)['id']
+                for row in m['stories']:
+                    data={k:row[k] for k in core.STORY if k in row}
+                    data['character_ids']=[ids[i] for i in row.get('character_ids',[])]
+                    story_ids[row['id']] = core.handle(db,'POST',['projects',p,'stories'],data)['id']
+                for row in m['assets']:
+                    with bundle.open('files/'+row['hash']) as stream:
+                        asset=media.upload(db,p,row,stream,row['size'])
+                    actual=db.execute('SELECT f.hash FROM asset_files f JOIN assets a ON a.file_id=f.id WHERE a.id=?',(asset['id'],)).fetchone()[0]
+                    if actual!=row['hash']: raise Error(422,'媒体校验失败')
+                    media.set_stories(db,p,asset['id'],[story_ids[i] for i in row.get('story_ids',[])])
+                    media.set_links(db,p,asset['id'],[ids[i] for i in row['character_ids']])
+                for row in m['relations']:
+                    data={**row,'source_id':ids[row['source_id']],'target_id':ids[row['target_id']]}
+                    relations.handle(db,'POST',['projects',p,'relationships'],data)
+                return project
+    except (KeyError,TypeError,ValueError,zipfile.BadZipFile,NotImplementedError,RuntimeError) as exc:
+        raise Error(422,'数据包无效或损坏') from exc

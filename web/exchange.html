@@ -1,0 +1,4 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>资料包导入导出 · 角色档案库</title><link rel="stylesheet" href="/style.css"><script type="module" src="/exchange.js"></script><script type="module" src="/live-update.js"></script></head>
+<body><header class="site-head"><strong>角色档案库</strong><a href="/">返回工作区</a></header><main style="max-width:760px;margin:auto;padding:30px"><h1>资料包导入导出</h1>
+<section><h2>导出项目</h2><p>分享包包含当前有效的角色、剧情、正式关系和媒体。私密备注、历史版本与审核记录仅保存在完整数据库备份中。</p><label>项目 <select id="projects"></select></label> <button id="download">下载 ZIP</button></section>
+<section><h2>导入为新项目</h2><p>先查看资料数量，再创建独立副本。新项目默认关闭自动分析。</p><input id="file" type="file" accept=".zip,application/zip"><button id="preview">预览</button><p id="summary" aria-live="polite"></p><button id="commit" disabled>确认导入</button></section><p id="feedback" role="status"></p></main></body></html>
