@@ -19,3 +19,6 @@ __pycache__/
 /backups/
 /exports/
 *.log
+.venv-desktop/
+/build/
+/dist/

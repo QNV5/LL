@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>角色档案库 · 人物档案</title>
+  <!-- 墨绿底与象牙白档案卡：保持小尺寸的主体辨识度。 -->
+  <rect width="512" height="512" rx="112" fill="#163e36"/>
+  <path d="M112 112h108l28 28h136v242c0 14-12 26-26 26H138c-14 0-26-12-26-26Z" fill="#8cb6a3"/>
+  <rect x="92" y="156" width="284" height="232" rx="28" fill="#f4efdf"/>
+  <!-- 人物剪影代表角色，右侧书签代表可持续编写的人设档案。 -->
+  <circle cx="222" cy="231" r="35" fill="#245b4c"/>
+  <path d="M155 333c0-36 30-62 67-62s67 26 67 62v9H155Z" fill="#245b4c"/>
+  <path d="M314 156h34v101l-17-12-17 12Z" fill="#bd965d"/>
+</svg>

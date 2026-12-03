@@ -271,7 +271,7 @@ function sidebar() {
     });
     return `<section class="nav-section"><h2>${label}</h2>${buttons.join("")}</section>`;
   }).join("");
-  s.innerHTML = `<div class="current-project"><span class="eyebrow">当前项目</span><strong>${esc(state.project?.name || "尚无项目")}</strong><a class="button" href="/projects.html">切换项目</a></div><button type="button" class="nav-toggle" aria-controls="workspace-nav" aria-expanded="false">导航 ▾</button><nav id="workspace-nav" aria-label="项目功能">${navigation}</nav>`;
+  s.innerHTML = `<div class="current-project"><span class="eyebrow">当前项目</span><strong>${esc(state.project?.name || "尚无项目")}</strong></div><button type="button" class="nav-toggle" aria-controls="workspace-nav" aria-expanded="false">导航 ▾</button><nav id="workspace-nav" aria-label="项目功能">${navigation}</nav>`;
   const toggle = s.querySelector(".nav-toggle");
   toggle.onclick = () => toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true"));
 
@@ -390,7 +390,7 @@ const memberNames = (ids) =>
     .join("、");
 function portrait(c) {
   return state.assets.find(
-    (a) => a.category === "portrait" && a.character_ids.includes(c.id),
+    (a) => a.id === c.cover_asset_id && a.mime.startsWith("image/"),
   );
 }
 function safeMediaURL(a) {
@@ -448,14 +448,15 @@ function characterList() {
           facets(state.chars.map((c) => c.faction)),
         ),
     ) +
+    `<div class="character-results"><span>共 ${state.chars.length} 位角色</span><span>当前匹配 ${matches.length} 位</span></div>` +
     (matches.length
       ? pageList(
           matches,
           (items) =>
-            `<div class="grid">${items
+            `<div class="grid character-grid">${items
               .map((c) => {
                 const a = portrait(c);
-                return `<article class="tile"><div class="cover">${a ? `<img loading="lazy" src="${safeMediaURL(a)}" alt="">` : esc(c.name.slice(0, 1))}</div><div class="tile-body">${btn(displayName(c), "char", c.id, "title-btn")}<p class="muted">${esc([c.occupation, c.faction].filter(Boolean).join(" · ") || labels.roles[c.role_kind])}</p>${chips(c.tags.slice(0, 4))}</div></article>`;
+                return `<article class="tile character-card"><div class="cover">${a ? `<img loading="lazy" src="${safeMediaURL(a)}" alt="">` : `<span class="character-name-cover" title="${esc(c.name)}">${esc(c.name)}</span>`}</div><div class="tile-body">${btn(displayName(c), "char", c.id, "title-btn")}<p class="muted">${esc([c.occupation, c.faction].filter(Boolean).join(" · ") || labels.roles[c.role_kind])}</p>${chips(c.tags.slice(0, 4))}</div></article>`;
               })
               .join("")}</div>`,
         )
@@ -495,7 +496,7 @@ async function characterPage() {
             btn("移至回收站", "delete-char", c.id, "danger")
           : ""),
     ) +
-    `<div class="tabs">${Object.entries(tabs)
+    `<div class="tabs character-tabs" aria-label="角色内容">${Object.entries(tabs)
       .map(([key, v]) =>
         btn(v, "char-tab", key, key === state.tab ? "selected" : ""),
       )
@@ -521,21 +522,26 @@ async function characterPage() {
     );
   if (state.tab === "relations") return bar + (await characterRelations(c));
   const cover = portrait(c);
-  return (
-    bar +
-    (cover
-      ? `<figure class="profile-portrait"><img src="${safeMediaURL(cover)}" alt="${esc(displayName(c))}的立绘"></figure>`
-      : "") +
-    `<div class="detail-grid"><div class="panel"><h3>基础信息</h3>${Object.entries(
-      profileFields,
-    )
-      .filter(([k]) => k !== "name")
-      .map(
-        ([k, t]) =>
-          `<p class="detail-line"><strong>${esc(t)}</strong> ${esc((Array.isArray(c[k]) ? c[k].join("、") : k === "role_kind" ? labels.roles[c[k]] : k === "story_status" ? labels.status[c[k]] : c[k]) || "—")}</p>`,
-      )
-      .join("")}</div><section class="panel"><h3>衣服库</h3>${c.wardrobe?.length ? `<ul>${c.wardrobe.map(outfit => `<li>${esc(outfit)}</li>`).join("")}</ul>` : "<p>尚未添加服装</p>"}</section>${detailBlocks(c, descriptions)}</div>`
-  );
+  const basic = Object.entries(profileFields)
+    .filter(([key]) => !['name','aliases','tags','role_kind','story_status'].includes(key))
+    .map(([key,title]) => `<div><dt>${esc(title)}</dt><dd>${esc(c[key] || '—')}</dd></div>`).join('');
+  return bar + `<div class="character-profile-layout">
+    <div class="character-profile-side">
+      <section class="panel character-identity">
+        <div class="character-identity-cover">${cover ? `<img src="${safeMediaURL(cover)}" alt="${esc(displayName(c))}的封面">` : `<span>${esc(c.name)}</span>`}</div>
+        <div class="character-identity-body"><h2>${esc(displayName(c))}</h2>
+          ${c.aliases?.length ? `<p class="muted">别名 · ${esc(c.aliases.join('、'))}</p>` : ''}
+          <div class="character-badges"><span>${esc(labels.roles[c.role_kind] || '未定')}</span><span>${esc(labels.status[c.story_status] || '未定')}</span></div>
+          ${c.tags.length ? chips(c.tags) : ''}
+        </div>
+      </section>
+      <section class="panel character-basics"><h2>基础信息</h2><dl>${basic}</dl></section>
+    </div>
+    <div class="character-profile-content">
+      <section class="panel character-wardrobe"><div class="bar"><h2>衣服库</h2><small>${c.wardrobe?.length || 0} 套服装</small></div>${c.wardrobe?.length ? `<ul>${c.wardrobe.map(outfit => `<li>${esc(outfit)}</li>`).join('')}</ul>` : '<p class="muted">尚未添加服装，可在编辑角色中补充。</p>'}</section>
+      <div class="character-narratives">${detailBlocks(c, descriptions)}</div>
+    </div>
+  </div>`;
 }
 async function editCharacter(id) {
   const c = id ? await projectAPI("/characters/" + seg(id)) : {};
@@ -555,6 +561,8 @@ async function editCharacter(id) {
   modal(
     id ? "编辑角色" : "新增角色",
     `<div class="form-grid">${core.join("")}</div>` +
+      select("cover_asset_id", "角色封面", {"": "使用名字封面", ...Object.fromEntries(state.assets.filter(a => a.mime.startsWith("image/")).map(a => [a.id, a.title || a.name]))}, c.cover_asset_id || "") +
+      '<p class="muted">可选择当前项目媒体库中的任意图片。不选择图片时显示角色名字，卡片尺寸保持不变。</p>' +
       field("wardrobe", "衣服库（每行一套，可写名称、颜色和款式，每套最多 120 字）", (c.wardrobe || []).join("\n"), "textarea") +
       Object.entries(descriptions)
         .map(([k, v]) => field(k, v, c[k], "textarea"))
@@ -725,6 +733,7 @@ register("analyze-story", async (id) => {
 });
 
 const historyFields = {
+  cover_asset_id: "角色封面",
   wardrobe: "衣服库",
   ...profileFields,
   ...descriptions,
@@ -736,6 +745,7 @@ const historyFields = {
   story_ids: "关联剧情",
 };
 function historyValue(k, v) {
+  if (k === "cover_asset_id") return state.assets.find(a => a.id === v)?.title || (v ? "图片已移除" : "使用名字封面");
   if (k === "character_ids") return memberNames(v);
   if (k === "story_ids")
     return (v || [])

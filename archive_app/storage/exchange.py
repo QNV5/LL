@@ -44,12 +44,15 @@ def export_project(db, project_id):
             written=set()
             for row in db.execute('SELECT a.*,f.hash FROM assets a JOIN asset_files f ON f.id=a.file_id WHERE a.project_id=? AND a.deleted_at IS NULL',(project_id,)):
                 asset=media.describe(db,row)
-                manifest['assets'].append({k:asset[k] for k in ('name','title','category','hash','size','character_ids','story_ids','outfit')})
+                manifest['assets'].append({k:asset[k] for k in ('id','name','title','category','hash','size','character_ids','story_ids','outfit')})
                 if row['hash'] in written: continue
                 if output.tell()+row['size']>MAX_PACKAGE: raise Error(413,'分享包过大，请使用完整数据库备份')
                 with db.blobopen('asset_files','content',row['file_id'],readonly=True) as blob, bundle.open('files/'+row['hash'],'w') as target:
                     while chunk:=blob.read(media.MIB): target.write(chunk)
                 written.add(row['hash'])
+            available = {a['id'] for a in manifest['assets']}
+            for character in manifest['characters']:
+                if character.get('cover_asset_id') not in available: character['cover_asset_id'] = ''
             raw=json.dumps(manifest,ensure_ascii=False).encode('utf-8')
             if len(raw)>16*media.MIB: raise Error(413,'清单过大，请使用完整数据库备份')
             bundle.writestr('manifest.json',raw)
@@ -80,6 +83,11 @@ def _read_manifest(bundle):
             (e.get('story_id') and e['story_id'] not in story_ids) or
             not set(e.get('character_ids',[])).issubset(ids) for e in events):
         raise Error(422,'时间线引用无效')
+    asset_ids = [a['id'] for a in m['assets'] if 'id' in a]
+    if any(not isinstance(aid,str) for aid in asset_ids) or len(set(asset_ids))!=len(asset_ids):
+        raise Error(422,'媒体编号无效或重复')
+    if any(c.get('cover_asset_id') and c['cover_asset_id'] not in asset_ids for c in m['characters']):
+        raise Error(422,'角色封面引用缺失')
     allowed={'manifest.json'}
     for r in m['assets']:
         key=r['hash']; member='files/'+key
@@ -109,12 +117,12 @@ def receive(db, stream, size, commit):
                     return {'name':m['project']['name'],**{k:len(m[k]) for k in ('characters','stories','assets','relations')}}
                 db.execute('BEGIN IMMEDIATE')
                 project=core.handle(db,'POST',['projects'],{**{k:m['project'].get(k,'') for k in ('name','description','type')},'ai_mode':'off'})
-                p=project['id']; ids={}; story_ids={}
+                p=project['id']; ids={}; story_ids={}; asset_ids={}
                 for category, entries in m['project'].get('custom_options', {}).items():
                     for name in entries.values():
                         core.add_project_option(db, p, category, name)
                 for row in m['characters']:
-                    data={k:row[k] for k in core.CHAR if k in row and k!='notes'}
+                    data={k:row[k] for k in core.CHAR if k in row and k not in ('notes','cover_asset_id')}
                     ids[row['id']]=core.handle(db,'POST',['projects',p,'characters'],data)['id']
                 for row in m['stories']:
                     data={k:row[k] for k in core.STORY if k in row}
@@ -127,10 +135,15 @@ def receive(db, stream, size, commit):
                 for row in m['assets']:
                     with bundle.open('files/'+row['hash']) as stream:
                         asset=media.upload(db,p,row,stream,row['size'])
+                    if 'id' in row: asset_ids[row['id']] = asset['id']
                     actual=db.execute('SELECT f.hash FROM asset_files f JOIN assets a ON a.file_id=f.id WHERE a.id=?',(asset['id'],)).fetchone()[0]
                     if actual!=row['hash']: raise Error(422,'媒体校验失败')
                     media.set_stories(db,p,asset['id'],[story_ids[i] for i in row.get('story_ids',[])])
                     media.set_links(db,p,asset['id'],[ids[i] for i in row['character_ids']])
+                for row in m['characters']:
+                    if row.get('cover_asset_id'):
+                        core.handle(db,'PATCH',['projects',p,'characters',ids[row['id']]],
+                            {'revision':1,'cover_asset_id':asset_ids[row['cover_asset_id']]})
                 for row in m['relations']:
                     data={**row,'source_id':ids[row['source_id']],'target_id':ids[row['target_id']]}
                     relations.handle(db,'POST',['projects',p,'relationships'],data)

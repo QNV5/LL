@@ -2,6 +2,8 @@
 
 开发者与 AI 请优先阅读 [主题开发指南](../../docs/主题开发指南.md)：包含加载契约、页面地图、完整图谱变量、可复制模板、AI 任务描述和验收清单。
 
+最后核对：2026-12-03。
+
 ## 选择主题
 
 编辑项目根目录 `config.json`，保存为 UTF-8：
@@ -14,6 +16,8 @@
 
 - `cathedral-glass`：暮光回廊，包含背景图、磨砂玻璃样式、侧栏指针光效和点击扩散光波。点击页面或按钮可看到冰蓝光环，约 0.85 秒后消失。若系统启用了减少动态效果，则不显示光波。
 - `default`：只加载系统基础样式。
+- 不提供配置文件、缺少 `theme`、设置为 `null`、空字符串或纯空格：使用默认基础样式，不加载主题 CSS/JS。
+- `cathedral-glass` 仅在显式配置时启用，不是系统默认回退主题。
 - 自定义主题：将文件夹名填写到 `theme`，仅使用英文字母、数字、短横线或下划线。
 
 修改配置、新增或删除主题文件后，重启服务并刷新页面。启动时检查配置和所选目录，目录不可用会记录日志并退回基础样式。配置文件不应填写接口密钥。
@@ -24,7 +28,10 @@
 web/themes/
   cathedral-glass/
     10-cathedral-glass.css
+    20-graph.css
     30-effects.js
+    40-click-wave.css
+    40-click-wave.js
     cathedral-background.jpg
   my-theme/
     10-colors.css
@@ -49,6 +56,9 @@ JS 通过独立 `defer` 脚本加载，不会替换应用脚本。使用普通�
 | 背景图 | `body::before` | 图片路径、遮罩、缩放、位置 |
 | 顶栏 | `.site-head`、`.brand` | 高度、间距、背景、品牌字体 |
 | 悬浮侧栏 | `.shell`、`#side`、`.current-project` | 宽度、悬浮距离、内边距、滚动高度 |
+| 项目切换 | `.site-head a[href="/projects.html"]` | 统一使用顶部「项目」按钮；侧栏 `.current-project` 只显示名称，不再有切换按钮 |
+| 角色列表 | `.character-grid`、`.character-card`、`.character-results`、`.character-name-cover` | 数量提示、长名称截断；卡片封面固定 108px，选择图片不改变尺寸 |
+| 角色详情 | `.character-profile-layout`、`.character-profile-side`、`.character-identity`、`.character-basics`、`.character-narratives`、`.character-wardrobe` | 身份与资料、服装与设定分区；1000px/600px 适配，详情封面独立为 220px |
 | 导航 | `.nav-btn`、`.nav-btn.active`、`.nav-section` | 选中效果、按钮间距、图标 |
 | 全局按钮 | `button`、`.button`、`.primary`、`.danger` | 圆角、磨砂、边框、悬停和禁用状态 |
 | 输入控件 | `input`、`textarea`、`select` | 背景、文字、圆角、提示文字 |
@@ -60,6 +70,8 @@ JS 通过独立 `defer` 脚本加载，不会替换应用脚本。使用普通�
 | 弹窗 | `dialog`、`dialog::backdrop` | 面板、遮罩、圆角 |
 | 手机布局 | `@media (max-width: 760px)` | 导航展开、单列布局、留白 |
 | 页面特效 | 主题 `.js` 与配套 CSS | 指针反馈、动画、交互装饰 |
+
+主题应适配全部角色页签和角色详情新布局，不再依赖旧 `.profile-portrait` 或 `.detail-line` 作为角色档案布局入口。详细选择器与可复制示例见开发指南第 5 节。
 
 ## 修改示例
 

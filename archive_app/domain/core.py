@@ -17,7 +17,7 @@ def new_id():
 
 
 CHAR = {
-    "name": "", "aliases": [], "tags": [], "wardrobe": [], "disambiguation": "", "gender": "",
+    "name": "", "cover_asset_id": "", "aliases": [], "tags": [], "wardrobe": [], "disambiguation": "", "gender": "",
     "age": "", "birthday": "", "species": "", "occupation": "", "faction": "",
     "role_kind": "undetermined", "story_status": "unknown", "appearance": "",
     "personality": "", "abilities": "", "background": "", "arc": "", "plot": "", "notes": "",
@@ -76,6 +76,8 @@ def init(db):
             FOREIGN KEY(project_id,entity_id) REFERENCES {table}(project_id,id))""")
     if 'wardrobe' not in {row[1] for row in db.execute('PRAGMA table_info(characters)')}:
         db.execute("ALTER TABLE characters ADD COLUMN wardrobe TEXT NOT NULL DEFAULT '[]'")
+    if 'cover_asset_id' not in {row[1] for row in db.execute('PRAGMA table_info(characters)')}:
+        db.execute("ALTER TABLE characters ADD COLUMN cover_asset_id TEXT NOT NULL DEFAULT ''")
     db.executescript("""
         CREATE TABLE IF NOT EXISTS story_characters (
             project_id TEXT NOT NULL, story_id TEXT NOT NULL, character_id TEXT NOT NULL,
@@ -236,6 +238,10 @@ def _save(db, table, p, body, key=None, restore_snapshot=False):
     values = {**({k:old[k] for k in defaults} if old else defaults), **changes}
     if not values["name"]:
         raise Error(400, "请填写名称")
+    if table == 'characters' and changes.get('cover_asset_id'):
+        cover = db.execute("SELECT mime FROM assets WHERE project_id=? AND id=? AND deleted_at IS NULL", (p,changes['cover_asset_id'])).fetchone()
+        if not cover or not cover['mime'].startswith('image/'):
+            raise Error(422, '封面须选择当前项目中未删除的媒体图片')
     key = key or new_id()
     old_members = _story_members(db,p,key,True) if table == "stories" and old else []
     members = _member_ids(db,p,body["character_ids"]) if table == "stories" and "character_ids" in body else old_members
@@ -256,7 +262,7 @@ def _save(db, table, p, body, key=None, restore_snapshot=False):
         db.executemany("INSERT INTO story_characters(project_id,story_id,character_id) VALUES (?,?,?)", [(p,key,c) for c in set(members)-set(old_members)])
     _insert(db,table+"_revisions",{"project_id":p,"entity_id":key,"revision":rev,"snapshot":_json(values),"created_at":stamp})
     db.execute("UPDATE projects SET updated_at=? WHERE id=?",(stamp,p))
-    if table == "characters" and (not old or changed-{"notes"}):
+    if table == "characters" and (not old or changed-{"notes", "cover_asset_id"}):
         _enqueue(db,p,[key])
     if table == "stories":
         from archive_app.domain.relations import enqueue_story

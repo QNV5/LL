@@ -12,9 +12,17 @@ class Theme:
         self.directory = None
         self.files = []
         try:
-            config = json.loads((self.root / 'config.json').read_text(encoding='utf-8-sig'))
-            name = config.get('theme', 'default')
-            if name == 'default':
+            config_path = self.root / 'config.json'
+            # 未提供主题配置是正常用法，直接沿用基础样式，不扫描主题目录。
+            if not config_path.is_file():
+                return
+            config = json.loads(config_path.read_text(encoding='utf-8-sig'))
+            name = config.get('theme')
+            if name is None:
+                return
+            if isinstance(name, str):
+                name = name.strip()
+            if name in ('', 'default'):
                 return
             if not isinstance(name, str) or not re.fullmatch(r'[a-zA-Z0-9_-]+', name):
                 raise ValueError('主题名称仅允许字母、数字、下划线和短横线')

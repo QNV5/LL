@@ -845,3 +845,56 @@ relationship-canvas details .actions { margin-top: 8px; }
 .current-project strong { overflow-wrap: anywhere; }
 .current-project .button { text-align: center; }
 @media (max-width: 760px) { .current-project { grid-column: 1 / -1; } }
+
+/* 图片和名字共用原来的 108px 封面区域，不改变角色卡片布局。 */
+.character-name-cover { display: block; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 24px; }
+
+/* 角色列表：维持原有列宽与 108px 封面，文本限制在卡片内部。 */
+.character-results { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+.character-grid { align-items: start; }
+.character-card { min-width: 0; }
+.character-card .tile-body { min-width: 0; }
+.character-card .title-btn { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; }
+.character-card .tile-body > p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.7; }
+.character-card .chips { min-width: 0; }
+.character-card .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 角色详情：左侧身份与基础资料，右侧服装、设定，均保留正常文档流。 */
+.character-tabs { gap: 6px; padding-bottom: 10px; margin-bottom: 24px; }
+.character-tabs button { border-radius: 8px; }
+.character-profile-layout { display: grid; grid-template-columns: minmax(240px, .75fr) minmax(0, 1.6fr); gap: 24px; align-items: start; }
+.character-profile-side, .character-profile-content, .character-narratives { display: grid; gap: 20px; min-width: 0; }
+.character-profile-layout .panel { min-width: 0; overflow-wrap: anywhere; }
+.character-profile-layout h2 { font-size: 18px; }
+.character-identity { padding: 0; overflow: hidden; }
+.character-identity-cover { display: grid; place-items: center; height: 220px; background: var(--pale); padding: 16px; }
+.character-identity-cover img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.character-identity-cover > span { font-size: 28px; text-align: center; overflow-wrap: anywhere; max-width: 100%; }
+.character-identity-body { padding: 20px; }
+.character-identity-body p { margin: 0 0 12px; }
+.character-badges { display: flex; gap: 8px; flex-wrap: wrap; }
+.character-badges > span { color: var(--ink); background: var(--pale); padding: 4px 10px; border-radius: 8px; font-size: 13px; }
+.character-basics dl { display: grid; margin: 0; }
+.character-basics dl > div { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); line-height: 1.6; }
+.character-basics dl > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.character-basics dt { color: var(--muted); }
+.character-basics dd { margin: 0; min-width: 0; white-space: pre-wrap; }
+.character-wardrobe .bar { margin-bottom: 12px; }
+.character-wardrobe h2 { margin: 0; }
+.character-wardrobe ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.character-wardrobe li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; line-height: 1.6; }
+.character-wardrobe > p { margin: 0; }
+.character-narratives h3 { margin-bottom: 12px; }
+.character-narratives .prose { line-height: 1.9; }
+@media (max-width: 1000px) {
+  .character-profile-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .character-profile-side { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+}
+@media (max-width: 600px) {
+  .character-profile-side { grid-template-columns: minmax(0, 1fr); }
+  .character-profile-layout, .character-profile-side, .character-profile-content, .character-narratives { gap: 16px; }
+  .character-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .character-tabs button { min-width: 0; padding: 10px 6px; line-height: 1.5; }
+}
+
+/* 应用标识独立于主题；同时用于默认和自定义主题。 */
+.app-brand-icon { display: block; width: 34px; height: 34px; flex: 0 0 34px; border-radius: 8px; }
