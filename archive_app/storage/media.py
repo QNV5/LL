@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-from common import Error
+from archive_app.common import Error
 
 MIB = 1024 * 1024
 LIMIT = {'image': 20*MIB, 'audio': 100*MIB, 'video': 500*MIB}

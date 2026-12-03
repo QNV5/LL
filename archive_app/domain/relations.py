@@ -1,7 +1,7 @@
 """Persistent character relationship queue, extraction and human review."""
 import hashlib
 import json
-import ai_config
+from archive_app.ai import ai_config
 import re
 import time
 import uuid
@@ -11,14 +11,16 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 
-from common import Error
-from core import RELATION_TYPES as TYPES, get_project, now
+from archive_app.common import Error
+from archive_app.domain.core import RELATION_TYPES as TYPES, get_project, now
 
 
 SYMMETRIC = set(list(TYPES)[:6])
 FIELDS = ('personality','background','plot','arc','occupation','abilities')
 TIMES = {'current','past','future','unknown'}
-SCHEMA = json.loads((Path(__file__).parent/'schemas'/'relationship-analysis.schema.json').read_text(encoding='utf-8'))
+from archive_app.paths import SCHEMAS
+
+SCHEMA = json.loads((SCHEMAS/'relationship-analysis.schema.json').read_text(encoding='utf-8'))
 
 
 def uid():

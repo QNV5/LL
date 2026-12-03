@@ -15,11 +15,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from common import Error
+from archive_app.common import Error
 
 _state_lock = threading.RLock()
 _job_lock = threading.Lock()
-WEB = Path(__file__).resolve().parent / 'web'
+from archive_app.paths import WEB
 
 
 def settings(path):

@@ -11,7 +11,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from common import Error
+from archive_app.common import Error
 
 
 DEFAULT_BASE = 'https://api.openai.com/v1'

@@ -5,7 +5,7 @@ import unicodedata
 import uuid
 from datetime import datetime, timezone
 
-from common import Error
+from archive_app.common import Error
 
 
 def now():
@@ -193,7 +193,7 @@ def _require_revision(body, current):
 
 
 def _enqueue(db, p, ids):
-    from relations import enqueue
+    from archive_app.domain.relations import enqueue
     for char_id in dict.fromkeys(ids):
         enqueue(db, p, char_id)
 
@@ -259,7 +259,7 @@ def _save(db, table, p, body, key=None, restore_snapshot=False):
     if table == "characters" and (not old or changed-{"notes"}):
         _enqueue(db,p,[key])
     if table == "stories":
-        from relations import enqueue_story
+        from archive_app.domain.relations import enqueue_story
         enqueue_story(db,p,key)
     return _with_links(db,table,entity(db,table,p,key))
 
@@ -436,7 +436,7 @@ def handle(db, method, parts, body):
             if table=='characters':
                 _enqueue(db,p,[key])
             else:
-                from relations import enqueue_story
+                from archive_app.domain.relations import enqueue_story
                 enqueue_story(db,p,key)
         return _with_links(db,table,entity(db,table,p,key))
     row=entity(db,table,p,key)
