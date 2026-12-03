@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PySide6.QtCore import QUrl, QPoint, Qt
+from PySide6.QtGui import QImage
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenuBar, QDialog
@@ -26,6 +27,15 @@ def wait_for(predicate, timeout=20):
             return
         QTest.qWait(50)
     raise AssertionError('Timed out waiting for desktop state')
+
+
+def changed_surface(before, after):
+    before_image = before.convertToFormat(QImage.Format.Format_RGBA8888)
+    after_image = after.convertToFormat(QImage.Format.Format_RGBA8888)
+    left = before_image.bits().tobytes()
+    right = after_image.bits().tobytes()
+    return sum(max(abs(left[i+c]-right[i+c]) for c in range(3)) > 32
+               for i in range(0, len(left), 4)) / (len(left) // 4)
 
 
 def run():
@@ -78,11 +88,23 @@ def run():
         assert settings == {'desktop':'true', 'waves':0, 'blur':'none'}, settings
         QTest.qWait(200)
         header = controller.window.view.grab().toImage().copy(0, 0, 1000, 90)
+        white = header.copy()
+        white.fill(Qt.GlobalColor.white)
+        assert changed_surface(header, white) > .8, 'Frame comparison must detect a whole-surface flash'
         for _ in range(3):
             QTest.mouseClick(controller.window.view.focusProxy(), Qt.MouseButton.LeftButton,
                              Qt.KeyboardModifier.NoModifier, QPoint(900, 750))
             QTest.qWait(40)
-            assert controller.window.view.grab().toImage().copy(0, 0, 1000, 90) == header, 'Static header flashed during a background click'
+            frame = controller.window.view.grab().toImage().copy(0, 0, 1000, 90)
+            fraction = changed_surface(header, frame)
+            # Subpixel text/focus rendering may differ by a few pixels. A broad
+            # surface flash must still fail, rather than demanding bit equality.
+            if fraction >= .1:
+                capture = Path(__file__).resolve().parents[1] / 'build' / 'desktop'
+                capture.mkdir(parents=True, exist_ok=True)
+                header.save(str(capture / 'header-before.png'))
+                frame.save(str(capture / 'header-after.png'))
+            assert fraction < .1, f'Static header flashed ({fraction:.1%}); see build/desktop/header-*.png'
         assert not page.acceptNavigationRequest(QUrl('https://example.com/'), None, True)
         controller.window.showMinimized()
         wait_for(lambda: not controller.window.isVisible())
