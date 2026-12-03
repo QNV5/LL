@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import ui_socket
+import themes
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -86,6 +87,10 @@ class ArchiveServer(ThreadingHTTPServer):
     allow_reuse_address = os.name != 'nt'
     allow_reuse_port = False
 
+    def __init__(self, *args, **kwargs):
+        self.theme = themes.Theme(ROOT)
+        super().__init__(*args, **kwargs)
+
     def server_bind(self):
         if os.name == 'nt':
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -127,6 +132,7 @@ class Handler(BaseHTTPRequestHandler):
             file=(WEB / (unquote(url.path).lstrip('/') or 'index.html')).resolve()
             if not file.is_relative_to(WEB) or not file.is_file(): raise Error(404,'页面不存在')
             data=file.read_bytes()
+            if file.suffix == '.html': data=self.server.theme.html(data)
             self.send_response(200)
             self.send_header('Content-Type',(mimetypes.guess_type(file.name)[0] or 'application/octet-stream')+'; charset=utf-8')
             self.send_header('Content-Length',str(len(data))); self.end_headers()

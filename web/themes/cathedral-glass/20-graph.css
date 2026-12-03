@@ -1,0 +1,25 @@
+/* 图谱专用配色：项目图谱与项目组图谱共用这些变量，Canvas 绘制时读取。 */
+:root {
+  --graph-edge: #9ddcf6;           /* 普通关系线与箭头：冰蓝色 */
+  --graph-selected: #ffcf83;       /* 选中的关系或角色：暖金色 */
+  --graph-label: #eff9ff;          /* 关系类型与作品标题 */
+  --graph-label-bg: #142c3d;       /* 关系标签底色，遮住穿过文字的线条 */
+  --graph-node: #346580;           /* 角色节点底色 */
+  --graph-node-border: #bcdef0;    /* 节点轮廓 */
+  --graph-node-text: #ffffff;      /* 节点内的角色首字 */
+  --graph-text: #edf6ff;           /* 节点下的角色姓名 */
+  --graph-muted: #bdd3e3;          /* 次要作品信息 */
+  --graph-group-fill: rgba(96, 145, 179, .12); /* 同作品角色分组的浅色透明填充 */
+  --graph-group-border: #88afc8;   /* 作品分组的虚线边框 */
+}
+
+/* 图谱使用较稳定的深色底，避免背景图的亮窗或花纹干扰关系线。 */
+relationship-canvas canvas, .graph {
+  background: rgba(10, 25, 37, .92);
+  border: 1px solid rgba(169, 208, 234, .3);
+}
+relationship-canvas .canvas-detail { color: #e5f3ff; line-height: 1.7; }
+relationship-canvas details { color: var(--ink); }
+/* 保留 SVG 图谱的文字对比度，兼容旧版图谱展示。 */
+.graph text { fill: var(--graph-text); }
+.graph .edge-label { fill: var(--graph-label); stroke: var(--graph-label-bg); }
