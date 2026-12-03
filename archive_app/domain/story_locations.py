@@ -2,9 +2,9 @@
 import json
 import re
 
-import core
-from common import Error
-from story_diff_summary import request_summary
+from archive_app.domain import core
+from archive_app.common import Error
+from archive_app.ai.story_diff_summary import request_summary
 
 
 def init(db):

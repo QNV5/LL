@@ -8,10 +8,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 
-import ai_config
-import core
-import media
-from common import Error
+from archive_app.ai import ai_config
+from archive_app.domain import core
+from archive_app.storage import media
+from archive_app.common import Error
 
 
 class NoRedirect(HTTPRedirectHandler):

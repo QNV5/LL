@@ -1,8 +1,8 @@
 """Cross-work references and reports owned by the group."""
 import json
 
-import core
-from common import Error
+from archive_app.domain import core
+from archive_app.common import Error
 
 
 def init(db):

@@ -8,11 +8,11 @@ import tempfile
 import zipfile
 from contextlib import contextmanager
 
-import core
-import media
-import timeline
-import relations
-from common import Error
+from archive_app.domain import core
+from archive_app.storage import media
+from archive_app.domain import timeline
+from archive_app.domain import relations
+from archive_app.common import Error
 
 MAX_PACKAGE = 512 * media.MIB
 

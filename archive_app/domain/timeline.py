@@ -1,9 +1,9 @@
 """Project events shared by the world and character timelines."""
 import json
 
-import core
-import story_diff_summary
-from common import Error
+from archive_app.domain import core
+from archive_app.ai import story_diff_summary
+from archive_app.common import Error
 
 
 def init(db):

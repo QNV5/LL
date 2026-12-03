@@ -3,9 +3,9 @@ import json
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-import ai_config
-import core
-from common import Error
+from archive_app.ai import ai_config
+from archive_app.domain import core
+from archive_app.common import Error
 
 
 MAX_INPUT = 24000
