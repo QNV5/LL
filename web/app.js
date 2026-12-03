@@ -271,14 +271,10 @@ function sidebar() {
     });
     return `<section class="nav-section"><h2>${label}</h2>${buttons.join("")}</section>`;
   }).join("");
-  s.innerHTML = `<label class="eyebrow" for="project-select">当前项目</label><select class="side-project" id="project-select" ${!state.project ? "disabled" : ""}>${state.projects.length ? state.projects.map((p) => `<option value="${esc(p.id)}" ${p.id === state.project?.id ? "selected" : ""}>${esc(p.name)}${p.archived ? "（已归档）" : ""}</option>`).join("") : "<option>尚无项目</option>"}</select><button type="button" class="nav-toggle" aria-controls="workspace-nav" aria-expanded="false">导航 ▾</button><nav id="workspace-nav" aria-label="项目功能">${navigation}</nav>`;
+  s.innerHTML = `<div class="current-project"><span class="eyebrow">当前项目</span><strong>${esc(state.project?.name || "尚无项目")}</strong><a class="button" href="/projects.html">切换项目</a></div><button type="button" class="nav-toggle" aria-controls="workspace-nav" aria-expanded="false">导航 ▾</button><nav id="workspace-nav" aria-label="项目功能">${navigation}</nav>`;
   const toggle = s.querySelector(".nav-toggle");
   toggle.onclick = () => toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true"));
-  $("#project-select").onchange = (e) => {
-    const p = state.projects.find((p) => p.id === e.target.value);
-    saveSelectedProject(p.id);
-    location.hash = "#" + seg(p.id) + "/characters";
-  };
+
 }
 register("nav", (area) => {
   state.query = "";
@@ -1264,4 +1260,5 @@ bindIllustrations();
 bindTimeline();
 $("#project-add").onclick = () =>
   projectForm(true).catch((error) => notify(error.message));
-refresh();
+if (!location.hash || location.hash === '#') location.replace('/projects.html');
+else refresh();
