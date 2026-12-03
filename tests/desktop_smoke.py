@@ -12,10 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QUrl, QPoint, Qt
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenuBar
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenuBar, QDialog
 
 from archive_app.runtime.desktop_backend import DesktopBackend
-from desktop import DesktopController
+from desktop import DesktopController, DataDirectoryDialog
 from archive_app.runtime.desktop_data import DesktopPreferences
 
 
@@ -33,6 +33,12 @@ def run():
     app.setQuitOnLastWindowClosed(False)
     with tempfile.TemporaryDirectory(prefix='role-archive-test-') as work:
         directory = Path(work)
+        dialog = DataDirectoryDialog(directory)
+        dialog.show()
+        dialog.path.setFocus()
+        QTest.keyClick(dialog.path, Qt.Key.Key_Return)
+        assert dialog.result() == QDialog.DialogCode.Accepted, 'Enter must accept the path, not open Browse'
+        dialog.deleteLater()
         backend = DesktopBackend(directory)
         origin = backend.start()
         request = Request(origin + '/api/projects', data=json.dumps({'name': '桌面持久化测试'}).encode(),
