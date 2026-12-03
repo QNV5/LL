@@ -1,0 +1,16 @@
+/* Stable desktop surfaces: avoid nested backdrop compositing on interaction. */
+html[data-desktop="true"] .site-head,
+html[data-desktop="true"] #side,
+html[data-desktop="true"] .panel,
+html[data-desktop="true"] .tile,
+html[data-desktop="true"] .empty,
+html[data-desktop="true"] dialog,
+html[data-desktop="true"] #filters,
+html[data-desktop="true"] .reload-notice,
+html[data-desktop="true"] button,
+html[data-desktop="true"] .button {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-desktop="true"] dialog::backdrop { backdrop-filter: none; }
+html[data-desktop="true"] .cathedral-click-wave { display: none; animation: none; }

@@ -1,0 +1,19 @@
+{
+  "branch": "codex/desktop-tray-exe",
+  "main": "main",
+  "desktopPaths": [
+    "desktop.py",
+    "desktop.spec",
+    "desktop-branch.json",
+    "desktop_assets/*",
+    "requirements-desktop.txt",
+    "build-desktop.ps1",
+    "sync-main.ps1",
+    "archive_app/runtime/desktop_*.py",
+    "tests/*desktop*.py",
+    "docs/桌面版打包.md",
+    "docs/桌面分支维护.md",
+    "AGENTS.md"
+  ],
+  "sharedInfrastructurePaths": [".gitignore"]
+}
