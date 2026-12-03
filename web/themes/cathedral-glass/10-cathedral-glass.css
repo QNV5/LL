@@ -1,0 +1,103 @@
+/* 暮光回廊主题：在 config.json 中将 theme 改为 default 后重启，可恢复基础主题。 */
+/* 背景图片为用户提供的本地图片；绝对路径确保所有页面均可加载。 */
+:root {
+  color-scheme: dark;
+  --paper: #111a22;
+  --panel: rgba(23, 35, 46, .82);
+  --ink: #edf3f8;
+  --muted: #b8c6d3;
+  --line: rgba(201, 224, 244, .22);
+  --accent: #a8cee5;
+  --pale: rgba(132, 178, 211, .18);
+  --red: #ffb9b9;
+  /* 调整下面三个变量，可统一修改磨砂透明度、模糊半径和圆角。 */
+  --glass: rgba(24, 38, 51, .64);
+  --glass-blur: 20px;
+  --glass-radius: 18px;
+  background: #111a22;
+}
+
+/* 固定背景层，滚动时图片保持静止；遮罩保护明亮窗户附近的文字对比度。 */
+body { isolation: isolate; background: transparent; min-height: 100vh; }
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(rgba(8, 17, 26, .34), rgba(8, 17, 26, .58)), url('/themes/cathedral-glass/cathedral-background.jpg') center / cover no-repeat;
+}
+a { color: #c1e1f4; }
+
+/* 顶栏、弹窗与资料卡片共用磨砂材质，模糊不可用时仍有深色底保证可读性。 */
+.site-head, #side, .panel, .tile, .empty, dialog, #filters, .reload-notice {
+  background: var(--glass);
+  border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(115%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(115%);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .24), inset 0 1px rgba(255, 255, 255, .06);
+}
+.panel, .tile, .empty, dialog, #filters { border-radius: var(--glass-radius); }
+.site-head { background: rgba(16, 28, 39, .78); }
+.brand-icon { background: rgba(172, 212, 238, .18); color: #dbf0ff; }
+
+/* 所有按钮使用圆角矩形磨砂玻璃，保留键盘焦点、选中和禁用状态。 */
+button, .button, .nav-btn {
+  border: 1px solid rgba(210, 232, 248, .23);
+  border-radius: 12px;
+  color: var(--ink);
+  background: rgba(145, 184, 213, .12);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px rgba(255, 255, 255, .08), 0 3px 10px rgba(0, 0, 0, .12);
+  transition: background .18s ease, border-color .18s ease;
+}
+button:hover, .button:hover { background: rgba(167, 207, 235, .24); border-color: rgba(210, 235, 255, .55); color: #fff; }
+.primary, .nav-btn.active, .tabs button.selected {
+  background: rgba(120, 178, 215, .30); color: #f3faff; border-color: rgba(188, 225, 249, .55);
+}
+.primary:hover { background: rgba(138, 198, 236, .4); color: white; }
+button:disabled { opacity: .45; cursor: default; }
+button.danger { color: #ffc1c1; }
+:focus-visible { outline-color: #c2e7ff; outline-offset: 3px; }
+
+/* 桌面侧栏与窗口四周留出空隙，悬浮于背景上；长导航在侧栏内部滚动。 */
+@media (min-width: 761px) {
+  .shell { grid-template-columns: 238px minmax(0, 1fr); gap: 12px; padding: 20px; align-items: start; }
+  #side { position: sticky; top: 84px; height: auto; max-height: calc(100dvh - 104px); padding: 20px 14px; border-radius: 22px; overflow-y: auto; scrollbar-width: thin; }
+  .shell > main { padding: 12px 20px 32px; }
+}
+#workspace-nav { gap: 18px; }
+.nav-section { gap: 6px; }
+.nav-section h2 { color: var(--muted); }
+.current-project strong { color: #f3f8fc; }
+
+/* 表单、资料标签及预览区沿用深色配色，避免亮色底与白字混在一起。 */
+input, textarea, select { color: var(--ink); background: rgba(9, 21, 31, .72); border-color: var(--line); border-radius: 10px; }
+input::placeholder, textarea::placeholder { color: #a9b7c5; }
+select option { background: #1a2c3b; color: #edf3f8; }
+.chip, .hint, .readonly, .initial, .cover, .media-preview, .graph { background: rgba(30, 52, 68, .75); color: var(--ink); }
+.media-detail-stage, .profile-portrait { background: rgba(12, 24, 34, .6); }
+.project-card h2 a { color: #edf3f8; }
+#notice { background: #243d50; color: #fff; }
+dialog::backdrop { background: rgba(3, 10, 17, .65); backdrop-filter: blur(5px); }
+
+/* 手机端侧栏变为顶部悬浮导航卡片，展开后正常占位，不覆盖正文与按钮。 */
+@media (max-width: 760px) {
+  .shell { padding: 12px; }
+  #side { position: relative; top: auto; height: auto; max-height: none; margin: 0 0 16px; padding: 14px; border-radius: 18px; }
+  .shell > main { padding: 8px 0 24px; }
+  .site-head { height: auto; min-height: 60px; padding: 12px; gap: 8px; flex-wrap: wrap; }
+  .site-head .brand { margin-right: auto; }
+  #workspace-nav { gap: 14px; }
+}
+
+/* 降级：设备不支持背景模糊时，加深底色，而不是依赖透明背景显示内容。 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .site-head, #side, .panel, .tile, .empty, dialog, #filters, .reload-notice { background: rgba(22, 36, 48, .97); }
+  button, .button { background: #2b4254; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button, .button, .nav-btn { transition: none; }
+}
+
+/* 仅在配套特效脚本正常工作且指针位于侧栏时启用，脚本失败不改变基础外观。 */
+#side[data-glow="on"] {
+  background: radial-gradient(180px circle at var(--glow-x, 50%) var(--glow-y, 50%), rgba(152, 200, 233, .20), transparent), var(--glass);
+}

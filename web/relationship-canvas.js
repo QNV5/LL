@@ -114,7 +114,12 @@ class RelationshipCanvas extends HTMLElement {
       cx = width/2; cy = height/2;
       paint();
     }
+    const host = this;
     function paint() {
+      // Canvas 不会自动继承 CSS 颜色，绘制时读取主题变量；未配置时沿用浅色配色。
+      const style = getComputedStyle(host);
+      const color = (key, fallback) => style.getPropertyValue('--graph-' + key).trim() || fallback;
+
       ctx.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
       ctx.clearRect(0,0,width,height); ctx.translate(cx,cy); ctx.scale(scale,scale);
       ctx.font='13px system-ui'; ctx.textAlign='center'; ctx.textBaseline='middle';
@@ -123,12 +128,12 @@ class RelationshipCanvas extends HTMLElement {
       for (const group of workGroups.values()) {
         ctx.beginPath();
         ctx.arc(group.x, group.y, group.radius, 0, 2 * Math.PI);
-        ctx.fillStyle = 'rgba(241, 246, 242, 0.45)';
+        ctx.fillStyle = color('group-fill', 'rgba(241, 246, 242, 0.45)');
         ctx.fill();
-        ctx.strokeStyle = '#91a99a';
+        ctx.strokeStyle = color('group-border', '#91a99a');
         ctx.lineWidth = 2;
         ctx.stroke();
-        ctx.fillStyle = '#315549';
+        ctx.fillStyle = color('label', '#315549');
         ctx.font = 'bold 15px system-ui';
         ctx.fillText(group.title, group.x, group.y - group.radius + 24, group.radius);
       }
@@ -149,23 +154,23 @@ class RelationshipCanvas extends HTMLElement {
           const path = new Path2D();
           path.moveTo(a.x, a.y);
           path.quadraticCurveTo(controlX, controlY, b.x, b.y);
-          ctx.strokeStyle=edge===selected?'#a44921':'#658677'; ctx.lineWidth=edge===selected?3:2; ctx.stroke(path);
+          ctx.strokeStyle=edge===selected?color('selected', '#a44921'):color('edge', '#658677'); ctx.lineWidth=edge===selected?3.5:2.5; ctx.stroke(path);
           if (!edge.symmetric) {
             const angle=Math.atan2(b.y - controlY, b.x - controlX);
             ctx.save(); ctx.translate(b.x-19*Math.cos(angle),b.y-19*Math.sin(angle)); ctx.rotate(angle);
             ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(-10,-5); ctx.lineTo(-10,5); ctx.closePath(); ctx.fillStyle=ctx.strokeStyle; ctx.fill(); ctx.restore();
           }
           const labelWidth=ctx.measureText(edge.type_label).width+8;
-          ctx.fillStyle='#fffefa';ctx.fillRect(mid.x-labelWidth/2,mid.y-9,labelWidth,18);
-          ctx.fillStyle='#315549';ctx.fillText(edge.type_label,mid.x,mid.y);
+          ctx.fillStyle=color('label-bg', '#fffefa');ctx.fillRect(mid.x-labelWidth/2,mid.y-9,labelWidth,18);
+          ctx.fillStyle=color('label', '#315549');ctx.fillText(edge.type_label,mid.x,mid.y);
           paths.push({edge,path,mid,labelWidth});
         });
       }
       for(const n of nodes) {
-        ctx.beginPath(); ctx.arc(n.x,n.y,18,0,2*Math.PI);ctx.fillStyle=n===selected?'#a44921':'#245d49';ctx.fill();
-        ctx.fillStyle='white';ctx.fillText(Array.from(n.name)[0]||'·',n.x,n.y);
-        ctx.fillStyle='#233e32';ctx.fillText(n.name,n.x,n.y+30,110);
-        if(n.work && !groupByWork) {ctx.fillStyle='#566b62';ctx.fillText(n.work,n.x,n.y+46,125);}
+        ctx.beginPath(); ctx.arc(n.x,n.y,18,0,2*Math.PI);ctx.fillStyle=n===selected?color('selected', '#a44921'):color('node', '#245d49');ctx.fill();ctx.strokeStyle=color('node-border', '#245d49');ctx.lineWidth=1.5;ctx.stroke();
+        ctx.fillStyle=color('node-text', 'white');ctx.fillText(Array.from(n.name)[0]||'·',n.x,n.y);
+        ctx.fillStyle=color('text', '#233e32');ctx.fillText(n.name,n.x,n.y+30,110);
+        if(n.work && !groupByWork) {ctx.fillStyle=color('muted', '#566b62');ctx.fillText(n.work,n.x,n.y+46,125);}
       }
       output.value=Math.round(scale*100)+'%';
     }
@@ -220,8 +225,11 @@ class RelationshipCanvas extends HTMLElement {
     };
     canvas.onpointerup=e=>{if(drag && !drag.moved)pick(drag.item);pointers.delete(e.pointerId);drag=null;};
     canvas.onpointercancel=e=>{pointers.delete(e.pointerId);drag=null;};
+    // 样式热更新完成后重绘，避免仍显示上一套配色。
+    this.themeLoaded = event => { if (event.target.matches?.('link[rel="stylesheet"]')) paint(); };
+    document.addEventListener('load', this.themeLoaded, true);
     this.observer=new ResizeObserver(resize); this.observer.observe(canvas);resize();
   }
-  disconnectedCallback() { this.observer?.disconnect(); }
+  disconnectedCallback() { this.observer?.disconnect(); document.removeEventListener('load', this.themeLoaded, true); }
 }
 customElements.define('relationship-canvas', RelationshipCanvas);
