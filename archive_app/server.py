@@ -1,4 +1,6 @@
 """Local single-user character archive. Run: python server.py"""
+from archive_app.ai import canvas_agent
+
 import argparse
 import hashlib
 import json
@@ -97,11 +99,16 @@ class ArchiveServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    canvas_page = False
+
     def end_headers(self):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Referrer-Policy', 'no-referrer')
-        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+        if self.canvas_page:
+            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' blob: 'unsafe-eval'; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; connect-src 'self' https: http: blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+        else:
+            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
         super().end_headers()
 
     def payload(self,status,value):
@@ -119,6 +126,7 @@ class Handler(BaseHTTPRequestHandler):
         return size
 
     def dispatch(self):
+        self.canvas_page = False
         hosts={f'{name}:{self.server.server_port}' for name in ('127.0.0.1','localhost')}
         if self.headers.get('Host','').lower() not in hosts: raise Error(403,'仅接受本机访问')
         if self.command not in ('GET','HEAD'):
@@ -128,7 +136,18 @@ class Handler(BaseHTTPRequestHandler):
         url=urlsplit(self.path)
         if not url.path.startswith('/api/'):
             if self.command not in ('GET','HEAD'): raise Error(405,'请求方法无效')
-            file=(WEB / (unquote(url.path).lstrip('/') or 'index.html')).resolve()
+            path = unquote(url.path)
+            section = path.split('/')[1]
+            self.canvas_page = path in ('/', '/index.html') or section in {'canvas', 'create', 'prompts', 'extensions'} or path in ('/assets', '/assets/')
+            if self.canvas_page:
+                file = WEB / 'canvas-ui' / 'index.html'
+                if not file.is_file():
+                    raise Error(503, '画布前端尚未构建，请参阅 README.md')
+            elif section in {'icons', 'sponsors', 'plugins'} or path == '/logo.svg':
+                file = WEB / 'canvas-ui' / path.lstrip('/')
+            else:
+                file = WEB / path.lstrip('/')
+            file = file.resolve()
             # 兼容重构前已经打开的页面和旧静态资源链接。
             if not file.is_file() and file.parent == WEB:
                 if file.name == 'style.css': file = WEB / 'css' / 'style.css'
@@ -136,15 +155,18 @@ class Handler(BaseHTTPRequestHandler):
             file = file.resolve()
             if not file.is_relative_to(WEB) or not file.is_file(): raise Error(404,'页面不存在')
             data=file.read_bytes()
-            if file.suffix == '.html': data=self.server.theme.html(data)
+            if file.suffix == '.html' and not self.canvas_page: data=self.server.theme.html(data)
             self.send_response(200)
-            self.send_header('Content-Type',(mimetypes.guess_type(file.name)[0] or 'application/octet-stream')+'; charset=utf-8')
+            content_type = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
+            self.send_header('Content-Type', content_type)
             self.send_header('Content-Length',str(len(data))); self.end_headers()
             if self.command!='HEAD': self.wfile.write(data)
             return
         parts=[unquote(i) for i in url.path[5:].strip('/').split('/')]
         query=dict(parse_qsl(url.query,keep_blank_values=True,max_num_fields=60))
         method='GET' if self.command=='HEAD' else self.command
+        if parts == ['canvas-agent']:
+            return canvas_agent.dispatch(self, method)
         if parts == ['updates']:
             return ui_socket.subscribe(self)
         if parts==['status'] and method=='GET':

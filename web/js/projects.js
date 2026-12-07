@@ -10,7 +10,7 @@ async function api(path, method = 'GET', body) {
 function render() {
   const term = $('#project-search').value.trim().toLocaleLowerCase();
   const rows = projects.filter(p => [p.name,p.description,p.type].join(' ').toLocaleLowerCase().includes(term));
-  $('#project-cards').innerHTML = rows.map(p => `<article class="panel project-card"><div class="actions"><span class="muted">${esc(p.type || '其他')}</span>${p.archived ? '<small>已归档</small>' : ''}</div><h2><a href="/#${encodeURIComponent(p.id)}/characters">${esc(p.name)}</a></h2><p class="project-description">${esc(p.description || '尚未填写项目简介')}</p><p class="muted">${p.character_count} 个角色 · ${p.story_count} 条剧情</p><div class="actions"><a class="button primary" href="/#${encodeURIComponent(p.id)}/characters">打开项目</a>${!p.archived ? `<button data-edit="${esc(p.id)}">编辑名称与简介</button>` : ''}</div></article>`).join('') || '<div class="empty"><h2>暂无项目</h2><p>新建项目开始创作，或导入已有资料包。</p></div>';
+  $('#project-cards').innerHTML = rows.map(p => `<article class="panel project-card"><div class="actions"><span class="muted">${esc(p.type || '其他')}</span>${p.archived ? '<small>已归档</small>' : ''}</div><h2><a href="/archive.html#${encodeURIComponent(p.id)}/characters">${esc(p.name)}</a></h2><p class="project-description">${esc(p.description || '尚未填写项目简介')}</p><p class="muted">${p.character_count} 个角色 · ${p.story_count} 条剧情</p><div class="actions"><a class="button primary" href="/archive.html#${encodeURIComponent(p.id)}/characters">打开项目</a>${!p.archived ? `<button data-edit="${esc(p.id)}">编辑名称与简介</button>` : ''}</div></article>`).join('') || '<div class="empty"><h2>暂无项目</h2><p>新建项目开始创作，或导入已有资料包。</p></div>';
 }
 async function load() { projects = await api('/projects'); render(); }
 function edit(project) {

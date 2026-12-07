@@ -56,7 +56,7 @@ class RelationshipCanvas extends HTMLElement {
       selected = item;
       if (byId.get(item.id) === item) {
         const link = document.createElement('a');
-        link.href = '/#' + encodeURIComponent(item.project_id) + '/characters/' + encodeURIComponent(item.id);
+        link.href = '/archive.html#' + encodeURIComponent(item.project_id) + '/characters/' + encodeURIComponent(item.id);
         link.textContent = '打开角色';
         detail.replaceChildren(personText(item) + '　', link);
       } else detail.textContent = [edgeText(item), item.work, item.description].filter(Boolean).join(' · ');
