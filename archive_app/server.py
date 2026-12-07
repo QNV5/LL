@@ -87,6 +87,7 @@ class ArchiveServer(ThreadingHTTPServer):
     # Windows can otherwise distribute requests between old and new workers.
     allow_reuse_address = os.name != 'nt'
     allow_reuse_port = False
+    request_queue_size = 64
 
     def __init__(self, *args, **kwargs):
         self.theme = themes.Theme(ROOT)
@@ -138,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.command not in ('GET','HEAD'): raise Error(405,'请求方法无效')
             path = unquote(url.path)
             section = path.split('/')[1]
-            self.canvas_page = path in ('/', '/index.html') or section in {'canvas', 'create', 'prompts', 'extensions'} or path in ('/assets', '/assets/')
+            self.canvas_page = section in {'canvas', 'create', 'prompts', 'extensions'} or path in ('/assets', '/assets/')
             if self.canvas_page:
                 file = WEB / 'canvas-ui' / 'index.html'
                 if not file.is_file():
@@ -146,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
             elif section in {'icons', 'sponsors', 'plugins'} or path == '/logo.svg':
                 file = WEB / 'canvas-ui' / path.lstrip('/')
             else:
-                file = WEB / path.lstrip('/')
+                file = WEB / ('archive.html' if path in ('/', '/index.html') else path.lstrip('/'))
             file = file.resolve()
             # 兼容重构前已经打开的页面和旧静态资源链接。
             if not file.is_file() and file.parent == WEB:

@@ -117,7 +117,7 @@ export async function runModelPlugin<T = unknown>(args: RunPluginArgs): Promise<
 
 export function getPluginAuthoringPrompt(capability: ModelCapability, modelName: string, draft: string) {
     return [
-        `为无限画布编写调用脚本，用途：${modelCapabilityLabels[capability]}，模型：${modelName}。`,
+        `为画布编写调用脚本，用途：${modelCapabilityLabels[capability]}，模型：${modelName}。`,
         "只定义 async function main(params)，由应用调用，无需手动调用或顶层 return。保留模板中的完整参数注释，按需解构 params；生成设置位于 params.options，辅助方法通过 params.utils 使用。不依赖零散全局变量，不写 import 或 Markdown 围栏，只输出完整源码。\n排版以易读为先：请求配置、请求体等多字段对象逐字段换行，嵌套内容分层缩进；长条件和链式调用分行，条件与循环使用代码块，不把多个字段或处理步骤压在同一行。",
         createCallScriptSource(capability),
         "当前源码（在此基础上修改）",

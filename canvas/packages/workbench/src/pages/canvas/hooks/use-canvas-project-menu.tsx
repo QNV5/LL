@@ -26,8 +26,8 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
                     feedback.error(text, workbenchMessageOptions.error);
                 };
                 const defaults: PluginMenuItem[] = [
-                    { id: "builtin:home", type: "action", icon: <Home />, title: "主页", run: () => navigate("/") },
-                    { id: "builtin:projects", type: "action", icon: <Images />, title: "我的画布", run: () => navigate("/canvas") },
+                    { id: "builtin:home", type: "action", icon: <Home />, title: "档案库首页", run: () => location.assign("/projects.html") },
+                    { id: "builtin:projects", type: "action", icon: <Images />, title: "画布列表", run: () => navigate("/canvas") },
                     { id: "builtin:project:separator", type: "separator" },
                     { id: "builtin:history:separator", type: "separator" },
                     {

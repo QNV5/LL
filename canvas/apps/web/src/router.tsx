@@ -1,5 +1,5 @@
 import { PluginPageView } from "@infinite-canvas/workbench/components/plugins/plugin-contributions";
-import { createBrowserRouter, Navigate, Outlet } from "react-router-dom";
+import { createBrowserRouter, Outlet } from "react-router-dom";
 
 import UserLayout from "@infinite-canvas/workbench/layouts/user-layout";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
@@ -19,8 +19,6 @@ export const router = createBrowserRouter([
         ),
         children: [
             { path: "/extensions/:pageId", element: <PluginPageView /> },
-            { path: "/", element: <Navigate to="/canvas" replace /> },
-            { path: "/index.html", element: <Navigate to="/canvas" replace /> },
             { path: "/create/history", element: <CreateHistoryPage /> },
             { path: "/create", element: <CreatePage /> },
             { path: "/assets", element: <AssetsPage /> },

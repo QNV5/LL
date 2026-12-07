@@ -65,7 +65,7 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
         try {
             await removeSession(deleteTarget.id);
             toast.success("对话已删除", workbenchMessageOptions.success);
-            if (activeSession === deleteTarget.id) navigate("/");
+            if (activeSession === deleteTarget.id) navigate("/create");
             setDeleteTarget(null);
         } catch (error) {
             console.error("[sidebar] remove session", error);

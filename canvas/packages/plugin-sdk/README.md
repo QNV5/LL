@@ -1,6 +1,6 @@
 # 插件 SDK
 
-无限画布工作台插件的开发包，提供 `definePlugin`、扩展点、命令、类型定义、界面控件与构建脚本。
+画布工作台插件的开发包，提供 `definePlugin`、扩展点、命令、类型定义、界面控件与构建脚本。
 
 完整的开发、调试与发布说明见 [插件开发文档](../../apps/docs/content/docs/development/plugin-development.mdx)，最小示例见 [plugins/template](../../plugins/template/)，更多实现见 [plugins/](../../plugins/)。
 

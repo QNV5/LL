@@ -22,8 +22,8 @@ import { workspaceBinding } from "@workbench/lib/plugins/registry";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 
-const brand = <Link to="/" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
-    <span className="size-5 bg-current" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />无限画布
+const brand = <Link to="/canvas" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
+    <span className="size-5 bg-current" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />画布
 </Link>;
 
 type NavigationEntry = Omit<PluginLayoutProps["items"][number], "label"> & {
@@ -72,7 +72,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     }
     const entries = (binding ? resolveNavigation(catalog, binding) : catalog).map(({ icon, ...item }) => ({ ...item, label: <>{icon}<span>{item.title}</span></> }));
     const items = entries.filter((item) => !item.hidden);
-    const actions = <><a className="text-sm font-medium hover:underline" href="/projects.html">档案项目</a><UserStatusActions /></>;
+    const actions = <UserStatusActions />;
     const navigation = <AppTopNav items={items} brand={brand} actions={actions} />;
     const sidebar = !canvas;
     const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 64rem)").matches);
@@ -106,15 +106,29 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         </div>
     </div>;
     return <NavigationCatalogContext.Provider value={entries}>
-        <div className="flex h-dvh overflow-hidden bg-background text-foreground">
-            <div className="h-full min-w-0 flex-1 overflow-hidden">
-                {!canvas && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
-                    <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation}>{page}</LayoutFrame>
-                </PluginBoundary> : standard}
+        <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+            <header className="flex h-16 shrink-0 items-center gap-2 border-b border-border bg-background px-3 sm:gap-5 sm:px-7">
+                <a href="/projects.html" className="flex shrink-0 items-center gap-2 whitespace-nowrap font-bold sm:text-xl">
+                    <img src="/assets/app-icon-catgirl.png" width={34} height={34} className="rounded-lg" alt="" />
+                    角色档案库
+                </a>
+                <nav aria-label="档案库导航" className="ml-auto flex items-center gap-1 whitespace-nowrap text-sm sm:gap-3">
+                    <a href="/projects.html" className="rounded-md px-2 py-1.5 hover:bg-muted">项目</a>
+                    <a href="/groups.html" className="rounded-md px-2 py-1.5 hover:bg-muted">项目组</a>
+                    <Link to="/canvas" className="rounded-md bg-muted px-2 py-1.5 font-medium"
+                        aria-current="page">画布</Link>
+                </nav>
+            </header>
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+                <div className="h-full min-w-0 flex-1 overflow-hidden">
+                    {!canvas && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
+                        <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation}>{page}</LayoutFrame>
+                    </PluginBoundary> : standard}
+                </div>
+                <AgentPanel />
             </div>
             {createPortal(children, pageRoot)}
             <StorageNotice>{(noticeOpen) => <AppConfigModal noticeOpen={noticeOpen} />}</StorageNotice>
-            <AgentPanel />
         </div>
     </NavigationCatalogContext.Provider>;
 }
