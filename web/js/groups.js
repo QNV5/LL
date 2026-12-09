@@ -1,3 +1,4 @@
+import { showCanvasFrame } from './canvas-frame.js';
 import { wireCharacterFilters, addTextFilter } from './character-filter.js';
 import { mountGroupGraph } from './group-graph.js';
 
@@ -96,7 +97,17 @@ function wireSourceCatalog(form) {
 
 async function show() {
   const ticket = ++request, group = $('#group').value, out = $('#detail');
-  out.replaceChildren(); message('');
+  message('');
+  const canvasOpen = location.hash === '#canvas' && Boolean(group);
+  $('#group-canvas').disabled = !group;
+  for (const [button, active] of [[$('#group-overview'), !canvasOpen], [$('#group-canvas'), canvasOpen]]) {
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  showCanvasFrame(out, $('#canvas-workspace'), 'group', canvasOpen ? group : undefined);
+  if (canvasOpen) return;
+  out.replaceChildren();
   if (!group) { message('创建项目组后即可登记跨作品登场和分析关联。'); return; }
   const base = 'groups/' + encodeURIComponent(group);
   const {works,sources,appearances,reports} = await api(base);
@@ -138,7 +149,16 @@ async function start() {
   projects=await api('projects');
   $('#projects').innerHTML=projects.map(p=>check('project',p.id,p.name)).join('') || '请先在档案库创建作品';
   bind($('#create'),async f=>{const group=await api('groups',{name:f.get('name'),projects:f.getAll('project')}); $('#create').reset(); await list(group.id);});
-  $('#group').onchange=()=>show().catch(e=>message(e.message));
-  await list();
+  const refresh = () => show().catch(error => message(error.message));
+  $('#group-overview').onclick = () => { location.hash = ''; };
+  $('#group-canvas').onclick = () => { location.hash = 'canvas'; };
+  $('#group').onchange = () => {
+    const url = new URL(location.href);
+    url.searchParams.set('group', $('#group').value);
+    history.replaceState(null, '', url);
+    refresh();
+  };
+  window.addEventListener('hashchange', refresh);
+  await list(new URLSearchParams(location.search).get("group"));
 }
 start().catch(e=>message(e.message));

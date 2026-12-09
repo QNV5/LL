@@ -1,3 +1,4 @@
+import { canvasOwnerPath, ownerKey, readArchiveOwner } from "@workbench/lib/canvas/archive-owner";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
@@ -22,7 +23,9 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const { search } = useLocation();
     const sessions = useCreateSessionStore((state) => state.sessions);
     const hydrated = useCreateSessionStore((state) => state.hydrated);
-    const projects = useCanvasStore((state) => state.projects);
+    const owner = readArchiveOwner(new URLSearchParams(search));
+    const canvasPath = canvasOwnerPath(owner);
+    const projects = useCanvasStore((state) => state.projects).filter(project => ownerKey(project.archiveOwner) === ownerKey(owner));
     const projectsHydrated = useCanvasStore((state) => state.hydrated);
     const activeSession = new URLSearchParams(search).get("session");
     const navigate = useNavigate();
@@ -126,8 +129,8 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
                     </DropdownMenu.Root>
                 </div>) : <Empty>暂无对话</Empty>}
             </Section>
-            <Section title="画布历史" allTo="/canvas" createTo="/canvas?mode=new" createLabel="新建画布">
-                {!projectsHydrated ? <Empty>加载中…</Empty> : projects.length ? projects.slice(0, RECENT_LIMIT).map((project) => <Link key={project.id} to={`/canvas/${encodeURIComponent(project.id)}`}
+            <Section title="画布历史" allTo={canvasPath} createTo={canvasPath} createLabel="管理画布">
+                {!projectsHydrated ? <Empty>加载中…</Empty> : projects.length ? projects.slice(0, RECENT_LIMIT).map((project) => <Link key={project.id} to={canvasOwnerPath(project.archiveOwner, project.id)}
                     className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-muted-foreground transition hover:bg-foreground/[0.045] hover:text-foreground">
                     <LayoutGrid className="size-3.5 shrink-0 opacity-55" />
                     <span className="min-w-0 flex-1 truncate">{project.title || "未命名画布"}</span>

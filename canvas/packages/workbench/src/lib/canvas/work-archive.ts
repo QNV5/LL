@@ -7,6 +7,7 @@ import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { archiveResourceId, archiveResources, assertArchiveInstall, decodeWorkArchive, encodeWorkArchive, mapArchiveThread, type ArchiveEntry, type ArchiveInstall, type ArchivePreferences, type ArchiveResource, type WorkArchive } from "@infinite-canvas/shared/work-archive";
 import { storage } from "@workbench/services/storage/runtime";
 import { readProjectChats, receiveProjectChats } from "@workbench/stores/use-agent-chat-store";
+import type { ArchiveOwner } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { nanoid } from "nanoid";
 import { cloneNodeForCopy } from "./node-copy";
@@ -69,7 +70,7 @@ export async function exportWorkArchive(works: PluginStandaloneWork[], signal: A
     return zip;
 }
 
-async function prepare(archive: WorkArchive, operation: "import" | "copy", signal: AbortSignal, title?: string): Promise<Prepared[]> {
+async function prepare(archive: WorkArchive, operation: "import" | "copy", signal: AbortSignal, title?: string, archiveOwner?: ArchiveOwner): Promise<Prepared[]> {
     const blobs = new Map(archive.files.map(({ resource, blob }) => [archiveResourceId(resource), blob]));
     const prepared: Prepared[] = [];
     for (const entry of archive.entries) {
@@ -92,7 +93,7 @@ async function prepare(archive: WorkArchive, operation: "import" | "copy", signa
             const document = mapCanvasResources(entry.document, remap);
             const now = new Date().toISOString();
             const threadIds = new Map(entry.threads.map((thread) => [thread.id, crypto.randomUUID()]));
-            next = { kind: "canvas", document: { ...document, id, title: title ?? document.title, createdAt: now, updatedAt: now, nodes: document.nodes.map(cloneNodeForCopy) },
+            next = { kind: "canvas", document: { ...document, archiveOwner, id, title: title ?? document.title, createdAt: now, updatedAt: now, nodes: document.nodes.map(cloneNodeForCopy) },
                 preferences: entry.preferences, activeThreadId: entry.activeThreadId && threadIds.get(entry.activeThreadId)!, threads: entry.threads.map((thread) => ({
                     ...mapArchiveThread(thread, remap), id: threadIds.get(thread.id)!, projectId: id,
                 })) };
@@ -128,19 +129,19 @@ async function publish(make: () => Promise<Prepared[]>, signal: AbortSignal): Pr
         ? { workId: install.target.document.id, title: install.target.document.title } : { workId: install.target.work.workId, title: install.target.work.title });
 }
 
-async function importArchive(file: Blob, author: { owner: string; packageName: string } | null, signal: AbortSignal) {
+async function importArchive(file: Blob, author: { owner: string; packageName: string } | null, signal: AbortSignal, archiveOwner?: ArchiveOwner) {
     signal.throwIfAborted();
     const bytes = await file.arrayBuffer();
     signal.throwIfAborted();
     return publish(async () => {
         const archive = decodeWorkArchive(new Uint8Array(bytes));
         if (archive.entries.some((entry) => author === null ? entry.kind !== "canvas" : entry.kind !== "work" || entry.work.owner !== author.owner || entry.work.packageName !== author.packageName)) throw new StorageError("STORAGE_INVALID");
-        return prepare(archive, "import", signal);
+        return prepare(archive, "import", signal, undefined, archiveOwner);
     }, signal);
 }
 
-export async function importProjectArchive(file: Blob, signal: AbortSignal) {
-    return (await importArchive(file, null, signal)).map((entry) => entry.workId);
+export async function importProjectArchive(file: Blob, signal: AbortSignal, archiveOwner?: ArchiveOwner) {
+    return (await importArchive(file, null, signal, archiveOwner)).map((entry) => entry.workId);
 }
 
 export async function importWorkArchive(file: Blob, author: { owner: string; packageName: string }, signal: AbortSignal): Promise<PluginWorkInfo[]> {
@@ -148,7 +149,7 @@ export async function importWorkArchive(file: Blob, author: { owner: string; pac
 }
 
 export async function copyCanvasProject(project: CanvasProject, title: string, signal: AbortSignal) {
-    const items = await publish(async () => prepare(await collectCanvases([project as ReadonlySnapshot<CanvasProject>], signal), "copy", signal, title), signal);
+    const items = await publish(async () => prepare(await collectCanvases([project as ReadonlySnapshot<CanvasProject>], signal), "copy", signal, title, project.archiveOwner), signal);
     return items[0].workId;
 }
 

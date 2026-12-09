@@ -118,8 +118,12 @@ export const pluginStandaloneWorkSchema = z.object({
     workId: z.string().min(1), owner: z.string().min(1), packageName: z.string().min(1).optional(), title: z.string().min(1), pluginDomains: pluginDomainsSchema,
 }).strict();
 export type PluginStandaloneWork = z.infer<typeof pluginStandaloneWorkSchema>;
+const archiveOwnerSchema = z.object({ kind: z.enum(["project", "group"]), id: z.string().uuid() });
+export type ArchiveOwner = z.infer<typeof archiveOwnerSchema>;
+
 export const canvasDocumentSchema = canvasGraphSchema.extend({
     schemaVersion: z.literal(1), id: z.string(), title: z.string(), createdAt: z.string(), updatedAt: z.string(),
     pluginDomains: pluginDomainsSchema.optional(),
+    archiveOwner: archiveOwnerSchema.optional(),
 }).passthrough();
 export type CanvasDocument = z.infer<typeof canvasDocumentSchema>;

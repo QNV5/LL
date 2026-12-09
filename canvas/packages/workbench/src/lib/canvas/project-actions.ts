@@ -1,3 +1,4 @@
+import type { ArchiveOwner } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 
@@ -29,9 +30,9 @@ function deleteProject(projectId: string) {
     return deletion;
 }
 
-export async function createProject(title: string) {
+export async function createProject(title: string, archiveOwner?: ArchiveOwner) {
     if (!useCanvasStore.getState().hydrated) throw new PluginError("PLUGIN_OPERATION_FAILED");
-    const projectId = useCanvasStore.getState().createProject(title);
+    const projectId = useCanvasStore.getState().createProject(title, archiveOwner);
     await useCanvasStore.getState().flush(projectId);
     return projectId;
 }

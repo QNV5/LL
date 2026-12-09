@@ -690,7 +690,13 @@ textarea {
   #filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
   .filter-query { grid-column: 1 / -1; }
 }
-.group-main { max-width: 960px; margin: auto; }
+.group-main { width: 100%; max-width: 960px; margin: 0 auto; }
+.workspace-canvas { display: block; width: 100%; height: max(560px, calc(100dvh - 88px)); border: 0; border-radius: 12px; }
+iframe.workspace-canvas[hidden] { display: none; }
+#main:has(> #canvas-workspace:not([hidden])), .group-main:has(> #canvas-workspace:not([hidden])) { min-width: 0; max-width: none; padding: 12px; }
+@media (max-width: 760px) {
+  .workspace-canvas { border-radius: 8px; }
+}
 .group-main .panel { margin-bottom: 16px; }
 .group-main summary { cursor: pointer; font-weight: 600; }
 .group-main fieldset { margin: 12px 0; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }

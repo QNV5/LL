@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { isArchiveChannel } from "@workbench/services/api/archive-channel-ids";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { ExternalLink, Plus, Trash2 } from "lucide-react";
@@ -5,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import { channelSponsors, type ChannelSponsor } from "@workbench/constant/channel-sponsors";
-import { createModelChannel, createModelGroup, normalizeChannelModels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
+import { createModelChannel, createModelGroup, normalizeChannelModels, refreshArchiveChannels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { ChannelEditorPanel } from "./channel-editor-panel";
 import { ChannelRemoveConfirmation } from "./channel-remove-confirmation";
@@ -13,10 +15,12 @@ import styles from "./app-config-modal.module.css";
 import "./config-network.css";
 
 export function ConfigChannels({ signal }: { signal: AbortSignal }) {
+    useEffect(() => { void refreshArchiveChannels(signal); }, [signal]);
     const config = useConfigStore((state) => state.config);
     const requestedSelection = useConfigStore((state) => state.configSelection);
     const channels = config.channels;
     const selectedChannel = channels.find((channel) => channel.id === requestedSelection.channelId) ?? channels[0];
+    const managed = selectedChannel && isArchiveChannel(selectedChannel.id);
     const groupId = selectedChannel?.groups.find((group) => group.id === requestedSelection.groupId)?.id ?? selectedChannel?.groups[0]?.id;
     // 只有当前渠道真正有了模型才切到分组与模型列表；名称、地址、密钥的变化都留在赞助商视图。
     const newChannel = Boolean(selectedChannel && !selectedChannel.groups.some((group) => group.models.length));
@@ -70,7 +74,7 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
                     <SelectTrigger aria-label="选择渠道" className={styles.channelSelect}><SelectValue placeholder="选择渠道" /></SelectTrigger>
                     <SelectContent>{channels.map((channel) => <SelectItem key={channel.id} value={channel.id}>{channel.name}</SelectItem>)}</SelectContent>
                 </Select>
-                {selectedChannel && <RemoveNavigationItem key={selectedChannel.id} title="删除渠道" label={`删除渠道 ${selectedChannel.name}`} question={`删除渠道「${selectedChannel.name}」及全部分组？`} onConfirm={() => deleteChannel(selectedChannel.id)} />}
+                {selectedChannel && !managed && <RemoveNavigationItem key={selectedChannel.id} title="删除渠道" label={`删除渠道 ${selectedChannel.name}`} question={`删除渠道「${selectedChannel.name}」及全部分组？`} onConfirm={() => deleteChannel(selectedChannel.id)} />}
             </div>
         </div>
         <div className="flex min-h-0 flex-1">
@@ -79,11 +83,17 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
                 <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-2 pb-3">
                     {channels.map((channel) => <div key={channel.id} className={styles.channelOption} data-active={selectedChannel?.id === channel.id}>
                         <button type="button" className={`${styles.channelName} cursor-pointer py-2 text-left text-sm font-medium`} aria-current={selectedChannel?.id === channel.id} title={channel.name} onClick={() => chooseChannel(channel.id)}>{channel.name}</button>
-                        <RemoveNavigationItem compact title="删除渠道" label={`删除渠道 ${channel.name}`} question={`删除渠道「${channel.name}」及全部分组？`} onConfirm={() => deleteChannel(channel.id)} />
+                        {!isArchiveChannel(channel.id) && <RemoveNavigationItem compact title="删除渠道" label={`删除渠道 ${channel.name}`} question={`删除渠道「${channel.name}」及全部分组？`} onConfirm={() => deleteChannel(channel.id)} />}
                     </div>)}
                 </div>
             </div>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                {managed ? <div className="grid content-start gap-3 overflow-auto p-4 text-sm">
+                    <h2 className="font-semibold">{selectedChannel.name}</h2>
+                    <p className="break-all">{selectedChannel.baseUrl}</p>
+                    <p>模型：{selectedChannel.groups[0]?.models[0]?.name}</p>
+                    <p className="text-muted-foreground">在档案库的项目设置中修改 AI 配置。</p>
+                </div> : <>
                 {selectedChannel ? <div className="settings-network generation-workspace-controls shrink-0 border-b border-(--channel-line) p-4">
                     <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                         <label className="grid min-w-0 gap-1.5 text-xs font-medium">渠道名称<Input className="settings-network-field text-sm! font-normal!" value={selectedChannel.name} onChange={(event) => updateChannel({ ...selectedChannel, name: event.target.value })} /></label>
@@ -121,6 +131,7 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
                         </div>}
                     </div>
                 </div>
+                </>}
             </div>
         </div>
     </div>;

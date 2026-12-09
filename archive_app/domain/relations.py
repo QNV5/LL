@@ -253,6 +253,7 @@ def cloud(data):
     chat = endpoint.endswith('/chat/completions')
     if chat:
         payload = {'model': model, 'messages': [{'role':'system','content':prompt + ' 返回符合以下 JSON Schema 的 JSON 对象。' + packed(SCHEMA)}, {'role':'user','content':packed(data)}], 'stream':False}
+    ai_config.apply_reasoning(payload, ai_config.settings())
     req=Request(endpoint,data=packed(payload).encode(),headers={'Content-Type':'application/json', **({'Authorization':'Bearer '+key} if key else {})})
     class NoRedirect(HTTPRedirectHandler):
         def redirect_request(self,*args):

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { nanoid } from "nanoid";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
-import { canvasDocumentSchema, type CanvasDocument, type PluginProjectDomainRecord } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { canvasDocumentSchema, type ArchiveOwner, type CanvasDocument, type PluginProjectDomainRecord } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { serializeCanvasDocument, StorageError } from "@infinite-canvas/shared/storage-data";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
@@ -32,7 +32,7 @@ export type CanvasStore = {
     flush: (id?: string) => Promise<void>;
     subscribeSaves: (listener: (receipt: CanvasSaveReceipt) => void) => () => void;
     reloadProject: (id: string) => Promise<void>;
-    createProject: (title?: string) => string;
+    createProject: (title?: string, archiveOwner?: ArchiveOwner) => string;
     importProject: (project: Partial<CanvasProject>) => string;
     openProject: (id: string) => CanvasProject | null;
     receiveProject: (id: string) => Promise<void>;
@@ -378,7 +378,7 @@ export function createCanvasStore(projects: StorageAdapter["projects"], preferen
                 if (externalChanges.has(id)) void refreshExternal(id);
             });
         },
-        createProject(title = "未命名画布") { return get().importProject({ title }); },
+        createProject(title = "未命名画布", archiveOwner) { return get().importProject({ title, archiveOwner }); },
         importProject(source) {
             const now = new Date().toISOString();
             const project: CanvasProject = { ...initialPreferences, connections: [], title: "导入画布", createdAt: now, ...source, nodes: (source.nodes ?? []).map(cloneNodeForCopy), schemaVersion: 1, id: nanoid(), updatedAt: now };

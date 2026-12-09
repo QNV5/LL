@@ -10,7 +10,6 @@ import { createVideoGenerationTask, isLocalVideoPending, isVideoTaskFailed, vide
 import type { VideoGenerationResult, VideoGenerationTask } from "@workbench/services/api/models/types";
 import { storage } from "@workbench/services/storage/runtime";
 import { hasUnverifiedVideoTask, submittingRecords, updateGenerationRecord } from "@workbench/services/generation-records";
-import { registerMediaAsset } from "@workbench/stores/use-asset-store";
 import { boolConfig, channelWrites, getModelConfigIssue, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { clampVideoSeconds } from "@workbench/lib/media-size";
 import { normalizeVideoResolutionValue, normalizeVideoSizeValue } from "@workbench/components/video-settings-panel";
@@ -141,11 +140,6 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
                         return;
                     }
                     await syncLog(log);
-                    if ("image" in outcome) await registerMediaAsset({
-                        kind: "image", storageKey: outcome.image.storageKey, url: outcome.image.dataUrl,
-                        width: outcome.image.width, height: outcome.image.height, bytes: outcome.image.bytes, mimeType: outcome.image.mimeType,
-                        title: log.title || "生成图片", source: "创作", metadata: { source: "create-page", prompt: log.prompt, recordId: log.id },
-                    }).catch((error) => console.error("[assets] register generated image", error));
                 } catch (error) {
                     console.error("[create] save image result", error);
                     records.update(log.id, (current) => current.kind === "image" ? applyImageOutcome(current, slot.id, { error: "生成结果尚未保存，请重新生成。" }, durationMs) : current);
@@ -215,11 +209,6 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             if (!persisted) return false;
             const { change } = delivery;
             if (change.status === "success") {
-                await registerMediaAsset({
-                    kind: "video", storageKey: change.video.storageKey, url: change.video.url,
-                    width: change.video.width, height: change.video.height, bytes: change.video.bytes, mimeType: change.video.mimeType,
-                    title: log.title || "生成视频", source: "创作", metadata: { source: "create-page", prompt: log.prompt, recordId: log.id },
-                }).catch((error) => console.error("[assets] register generated video", error));
                 toast.success("视频已生成", workbenchMessageOptions.success);
             }
             else if (change.status !== "submitted") toast.error(change.error, workbenchMessageOptions.error);
@@ -328,11 +317,6 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             const audio = await prepareAudioResult(log.generationId, result);
             await saveAudioChange(log.id, log.generationId, Date.now() - log.createdAt, { status: "success", audio });
             await syncLog(log);
-            await registerMediaAsset({
-                kind: "audio", storageKey: audio.storageKey, url: audio.url,
-                width: audio.width, height: audio.height, bytes: audio.bytes, mimeType: audio.mimeType,
-                title: log.title || "生成音频", source: "创作", metadata: { source: "create-page", prompt: log.prompt, recordId: log.id },
-            }).catch((error) => console.error("[assets] register generated audio", error));
             if (!signal.aborted) toast.success("音频已生成", workbenchMessageOptions.success);
         } catch (error) {
             if (signal.aborted) return;

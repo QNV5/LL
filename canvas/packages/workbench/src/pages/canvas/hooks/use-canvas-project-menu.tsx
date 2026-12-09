@@ -1,8 +1,10 @@
+import { canvasListPath } from "@workbench/lib/canvas/archive-owner";
+import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useLayoutEffect } from "react";
 import { useNavigate, type NavigateFunction } from "react-router-dom";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { Home, Images, Redo2, Undo2 } from "lucide-react";
+import { Images, Redo2, Undo2 } from "lucide-react";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasUndo, canvasRedo, menus } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
@@ -26,9 +28,7 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
                     feedback.error(text, workbenchMessageOptions.error);
                 };
                 const defaults: PluginMenuItem[] = [
-                    { id: "builtin:home", type: "action", icon: <Home />, title: "档案库首页", run: () => location.assign("/projects.html") },
-                    { id: "builtin:projects", type: "action", icon: <Images />, title: "画布列表", run: () => navigate("/canvas") },
-                    { id: "builtin:project:separator", type: "separator" },
+                    { id: "builtin:projects", type: "action", icon: <Images />, title: "画布列表", run: () => navigate(canvasListPath(useCanvasStore.getState().openProject(session.projectId)?.archiveOwner)) },
                     { id: "builtin:history:separator", type: "separator" },
                     {
                         id: "builtin:undo", type: "action", disabled: !snapshot.canUndo || !ctx.commands.canExecute(canvasUndo, undefined, options), icon: <Undo2 />, title: "撤销", shortcut: "⌘ Z",

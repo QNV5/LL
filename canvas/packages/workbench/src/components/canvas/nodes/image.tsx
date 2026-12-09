@@ -88,7 +88,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
             {batchExpanded
                 ? images
                       .filter((image) => image.id !== primaryImageId)
-                      .map((image, index) => <ExpandedImageCard key={image.id} node={node} image={image} index={index} scope={ctx.scope} onView={() => onViewBatchImage(image.id)} onSetPrimary={() => onSetBatchPrimary(image.id)} onDuplicate={() => onDuplicateBatchImage(image.id)} onDownload={() => onDownloadBatchImage(image.id)} onSaveToArchive={() => void run(() => hostActions.nodeSaveToArchive({ nodeId: node.id, slotId: image.id }, ctx.scope.signal))} onRetry={() => onRetryBatchImage(image.id)} onDelete={() => onDeleteBatchImage(image.id)} />)
+                      .map((image, index) => <ExpandedImageCard key={image.id} node={node} image={image} index={index} scope={ctx.scope} onView={() => onViewBatchImage(image.id)} onSetPrimary={() => onSetBatchPrimary(image.id)} onDuplicate={() => onDuplicateBatchImage(image.id)} onDownload={() => onDownloadBatchImage(image.id)} onSaveToArchive={() => void run(() => hostActions.nodeSaveToArchive({ nodeId: node.id, slotId: image.id }, ctx.scope.signal))} onSaveToLibrary={() => void run(() => hostActions.nodeSaveAsset({ nodeId: node.id, slotId: image.id }, ctx.scope.signal))} onRetry={() => onRetryBatchImage(image.id)} onDelete={() => onDeleteBatchImage(image.id)} />)
                 : null}
             <div className="h-full w-full overflow-hidden rounded-3xl">
                 {primarySource && primarySource !== failedPreview ? (
@@ -136,7 +136,7 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     </div>;
 }
 
-function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, onDuplicate, onDownload, onSaveToArchive, onRetry, onDelete }: { node: ReadonlyCanvasNode; image: ImageSlot; index: number; scope: ScopeBinding; onView: () => void; onSetPrimary: () => void; onDuplicate: () => void; onDownload: () => void; onSaveToArchive: () => void; onRetry: () => void; onDelete: () => void }) {
+function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, onDuplicate, onDownload, onSaveToArchive, onSaveToLibrary, onRetry, onDelete }: { node: ReadonlyCanvasNode; image: ImageSlot; index: number; scope: ScopeBinding; onView: () => void; onSetPrimary: () => void; onDuplicate: () => void; onDownload: () => void; onSaveToArchive: () => void; onSaveToLibrary: () => void; onRetry: () => void; onDelete: () => void }) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const resource = readNodeResource(node, "render", scope, image.id);
     const hasImage = resource?.kind === "image";
@@ -183,6 +183,12 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
                     <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title="下载" onClick={(event) => (event.stopPropagation(), onDownload())}>
                         <Download className="size-3 shrink-0" />
                         <span className="truncate">下载</span>
+                    </button>
+                    <button type="button" className="grid size-8 shrink-0 place-items-center rounded-lg border"
+                        style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }}
+                        title="加入素材库" aria-label="加入素材库"
+                        onClick={(event) => { event.stopPropagation(); onSaveToLibrary(); }}>
+                        <FolderPlus className="size-3" />
                     </button>
                     <button type="button" className="grid size-8 shrink-0 place-items-center rounded-lg border"
                         style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }}

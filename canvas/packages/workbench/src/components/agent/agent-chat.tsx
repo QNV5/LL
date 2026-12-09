@@ -1,3 +1,4 @@
+import { SaveTextAssetButton } from "@workbench/components/canvas/save-text-asset-button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMatch } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -139,6 +140,8 @@ export function AgentChat() {
                     ) : item.text ? (
                         <Message key={item.id} from="assistant" className="max-w-full">
                             <MessageResponse className="agent-streamdown" isAnimating={item.status === "running"} lineNumbers={false} controls={{ code: { copy: true, download: false }, table: { copy: true, download: false, fullscreen: false } }} translations={{ copyCode: "复制代码", copied: "已复制", copyLink: "复制链接" }}>{item.text}</MessageResponse>
+
+                            {item.status === "done" && item.text?.trim() ? <div className="mt-2"><SaveTextAssetButton content={item.text} resultId={item.id} /></div> : null}
                         </Message>
                     ) : null)}
                     {thinking ? <div role="status" aria-live="polite"><Shimmer className="text-sm">{compacting ? "正在压缩上下文…" : "正在思考…"}</Shimmer></div> : null}

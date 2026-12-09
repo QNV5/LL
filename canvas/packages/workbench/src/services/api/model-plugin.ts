@@ -1,3 +1,4 @@
+import { archiveTextGroup } from "./archive-channel-ids";
 import { network } from "@workbench/services/network/runtime";
 import { modelCapabilityLabels } from "@workbench/constant/labels";
 import { runScript, type ScriptHost } from "@infinite-canvas/model-runtime/script";
@@ -39,6 +40,12 @@ export type RunPluginArgs = {
 
 /** 聊天工具循环：校验调用方式后运行脚本，回调在停止后不再送达。 */
 export async function runModelCall<T = unknown>(args: RunPluginArgs & { config: ModelCall }): Promise<T> {
+    if (args.config.groupId === archiveTextGroup) {
+        const { getArchiveAgentModel, runArchiveAgent } = await import("./archive-agent");
+        const model = await getArchiveAgentModel(args.signal);
+        if (model.model !== args.config.model) throw new Error("档案库文本模型已变更，请刷新画布");
+        return await runArchiveAgent(model, args) as T;
+    }
     assertCallScript(useCallScriptStore.getState(), args.config, args.capability);
     const { signal } = args;
     const guard = <A extends unknown[], V>(callback: ((...values: A) => V) | undefined) => callback && ((...values: A) => { signal?.throwIfAborted(); return callback(...values); });

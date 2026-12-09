@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { canvasListPath, canvasOwnerPath, readArchiveOwner } from "@workbench/lib/canvas/archive-owner";
 import { Link, useLocation, useMatch } from "react-router-dom";
 import { Puzzle } from "lucide-react";
 import type { PluginLayout, PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
@@ -22,7 +23,7 @@ import { workspaceBinding } from "@workbench/lib/plugins/registry";
 import { usePluginStore } from "@workbench/stores/use-plugin-store";
 import { usePluginViewScope } from "@workbench/hooks/use-plugin-view-scope";
 
-const brand = <Link to="/canvas" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
+const toolBrand = (path: string) => <Link to={path} className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-medium tracking-tight">
     <span className="size-5 bg-current" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />画布
 </Link>;
 
@@ -52,8 +53,14 @@ function LayoutFrame({ entry, parentSignal, fallback, ...props }: Pick<PluginLay
 
 export default function UserLayout({ children }: { children: ReactNode }) {
     const tools = useContext(NavigationContext);
-    const { pathname } = useLocation();
+    const { pathname, search } = useLocation();
+    const owner = readArchiveOwner(new URLSearchParams(search));
+    const canvasPath = canvasOwnerPath(owner);
+    const brand = toolBrand(canvasPath);
+    const ownerQuery = new URL(canvasPath, location.origin).search;
+    const embedded = window.parent !== window;
     const canvas = useMatch("/canvas/:id");
+    const canvasLibrary = useMatch("/canvas");
     const extension = useMatch("/extensions/:pageId");
     usePluginStore((state) => state.revision);
     usePluginStore((state) => state.layoutSelection);
@@ -61,7 +68,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const binding = usePluginViewScope(`navigation:${viewId}`);
     const layout = getSelectedLayout();
     const catalog: NavigationEntry[] = tools.map(({ slug, label, icon: Icon }) => ({
-        id: slug, title: label, to: `/${slug}`, active: pathname.split("/")[1] === slug,
+        id: slug, title: label, to: `/${slug}${ownerQuery}`, active: pathname.split("/")[1] === slug,
         icon: <Icon className="size-4" />,
     }));
     for (const { item, entry } of binding ? getPluginContributions(pages, binding) : []) {
@@ -74,7 +81,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const items = entries.filter((item) => !item.hidden);
     const actions = <UserStatusActions />;
     const navigation = <AppTopNav items={items} brand={brand} actions={actions} />;
-    const sidebar = !canvas;
+    const sidebar = !canvas && !canvasLibrary;
     const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 64rem)").matches);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== "undefined" && localStorage.getItem("workbench-sidebar-collapsed") === "1");
     const toggleSidebar = () => setSidebarCollapsed((value) => {
@@ -101,13 +108,13 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const standard = <div className="flex h-full min-h-0 min-w-0">
         {sidebar && isDesktop ? <AppSidebar items={items} brand={brand} collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {sidebar && isDesktop ? <AppTopBar actions={actions} /> : sidebar && !isDesktop ? <div>{navigation}</div> : null}
+            {sidebar && isDesktop ? <AppTopBar actions={actions} /> : !canvas && !canvasLibrary ? <div>{navigation}</div> : null}
             {page}
         </div>
     </div>;
     return <NavigationCatalogContext.Provider value={entries}>
         <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
-            <header className="flex h-16 shrink-0 items-center gap-2 border-b border-border bg-background px-3 sm:gap-5 sm:px-7">
+            {!embedded && !canvas && <header className="flex h-16 shrink-0 items-center gap-2 border-b border-border bg-background px-3 sm:gap-5 sm:px-7">
                 <a href="/projects.html" className="flex shrink-0 items-center gap-2 whitespace-nowrap font-bold sm:text-xl">
                     <img src="/assets/app-icon-catgirl.png" width={34} height={34} className="rounded-lg" alt="" />
                     角色档案库
@@ -115,13 +122,19 @@ export default function UserLayout({ children }: { children: ReactNode }) {
                 <nav aria-label="档案库导航" className="ml-auto flex items-center gap-1 whitespace-nowrap text-sm sm:gap-3">
                     <a href="/projects.html" className="rounded-md px-2 py-1.5 hover:bg-muted">项目</a>
                     <a href="/groups.html" className="rounded-md px-2 py-1.5 hover:bg-muted">项目组</a>
-                    <Link to="/canvas" className="rounded-md bg-muted px-2 py-1.5 font-medium"
+                    <Link to={canvasPath} className="rounded-md bg-muted px-2 py-1.5 font-medium"
                         aria-current="page">画布</Link>
                 </nav>
-            </header>
+            </header>}
+            {canvas && <nav aria-label="画布工具" className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-1.5 text-sm">
+                <Link to={canvasListPath(owner)} className="hover:underline">返回画布列表</Link>
+                {items.filter(item => !["canvas", "create", "assets", "prompts"].includes(item.id)).map(item =>
+                    <Link key={item.id} to={item.to} className="hover:underline">{item.title}</Link>
+                )}
+            </nav>}
             <div className="flex min-h-0 flex-1 overflow-hidden">
                 <div className="h-full min-w-0 flex-1 overflow-hidden">
-                    {!canvas && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
+                    {sidebar && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
                         <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation}>{page}</LayoutFrame>
                     </PluginBoundary> : standard}
                 </div>

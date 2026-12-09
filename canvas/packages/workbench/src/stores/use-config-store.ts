@@ -1,3 +1,4 @@
+import { archiveTextGroup, archiveImageGroup, isArchiveChannel } from "@workbench/services/api/archive-channel-ids";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { useMemo } from "react";
 import { create } from "zustand";
@@ -271,9 +272,36 @@ export function normalizeLocalProxyUrl(value: string) {
     return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
 }
 
+let archiveChannels: ModelChannel[] = [];
+
+export async function refreshArchiveChannels(signal?: AbortSignal) {
+    const configs = await Promise.all([
+        { id: archiveTextGroup, route: "ai-settings", capability: "text" as const, name: "档案库文本接口" },
+        { id: archiveImageGroup, route: "image-settings", capability: "image" as const, name: "档案库生图接口" },
+    ].map(async source => {
+        try {
+            const response = await fetch(`/api/${source.route}`, { signal });
+            if (!response.ok) return null;
+            const data = await response.json();
+            if (!data.configured) return null;
+            const scriptId = source.capability === "image" ? "openai-image" : data.format === "chat" ? "openai-chat-text" : "openai-text";
+            return createModelChannel({
+                id: source.id, name: source.name, baseUrl: data.base_url,
+                groups: [{ id: source.id, name: "项目 AI 配置", apiKey: "", hasApiKey: true,
+                    models: [{ name: data.model, capability: source.capability, scriptId }] }],
+            });
+        } catch {
+            return null;
+        }
+    }));
+    if (signal?.aborted) return;
+    archiveChannels = configs.filter((channel): channel is ModelChannel => channel !== null);
+    useConfigStore.setState(state => ({ config: withChannels(state.config, state.config.channels) }));
+}
+
 export const channelWrites = createSettingsWriter(async (value: ModelChannel[]) => {
     try {
-        const saved = await channels.save(value);
+        const saved = await channels.save(value.filter(channel => !isArchiveChannel(channel.id)));
         if (useConfigStore.getState().config.channels === value) {
             useConfigStore.setState((state) => ({ config: withChannels(state.config, saved) }));
         }
@@ -286,6 +314,7 @@ export async function loadChannelConfig() {
     const saved = await channels.load();
     const initial = saved === null ? await channels.save(defaultConfig.channels) : saved;
     useConfigStore.setState((state) => ({ config: withChannels(state.config, initial.map(createModelChannel)) }));
+    await refreshArchiveChannels(AbortSignal.timeout(4000)).catch(() => {});
     void importChannelFromUrl();
 }
 
@@ -322,10 +351,11 @@ async function importChannelFromUrl() {
 export function updateChannels(value: ModelChannel[]) {
     value = value.map(createModelChannel);
     useConfigStore.setState((state) => ({ config: withChannels(state.config, value) }));
-    return channelWrites.save(value);
+    return channelWrites.save(useConfigStore.getState().config.channels);
 }
 
 function withChannels(config: AiConfig, channels: ModelChannel[]): AiConfig {
+    channels = [...archiveChannels, ...channels.filter(channel => !isArchiveChannel(channel.id))];
     const next: AiConfig = {
         ...config,
         channels,
@@ -344,6 +374,7 @@ function withChannels(config: AiConfig, channels: ModelChannel[]): AiConfig {
 function pickDefaultModel(config: AiConfig, capability: ModelCapability, current: string) {
     const options = selectableModelsByCapability(config, capability);
     const normalized = normalizeModelOptionValue(current, config.channels);
-    return current ? normalized : options[0] || "";
+    if (current && !isArchiveChannel(decodeGroupModel(current)?.groupId ?? "")) return normalized;
+    return options.includes(normalized) ? normalized : options[0] || "";
 }
 

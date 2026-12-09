@@ -45,7 +45,7 @@ const PRESET_PROMPTS = [
     "规划一个三幕短片的故事大纲和分镜清单",
 ];
 
-export default function CreatePage() {
+export default function CreatePage({ active = true }: { active?: boolean }) {
     const effectiveConfig = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
@@ -69,7 +69,7 @@ export default function CreatePage() {
     const pageAbort = () => pageSignal.current.signal;
     const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(undefined, { registerAssets: true });
     const { preview, open: openPreview } = useGroupedImagePreview();
-    useReferencePaste((files) => void addReferenceFiles(files, pageAbort()), () => void pasteReferenceImages(pageAbort()));
+    useReferencePaste((files) => void addReferenceFiles(files, pageAbort()), () => void pasteReferenceImages(pageAbort()), active);
 
     const upsert = useCallback((log: CreateLog) => setLogs((items) => [log, ...items.filter((item) => item.id !== log.id)]), []);
     const update = useCallback((id: string, updater: (log: CreateLog) => CreateLog) => setLogs((items) => items.map((item) => item.id === id ? updater(item) : item)), []);
@@ -175,10 +175,11 @@ export default function CreatePage() {
 
     useEffect(() => {
         if (sessionParam || promptParam || runParam) return;
-        const id = createSessionId();
-        setActiveSessionId(id);
-        setSearchParams({ session: id }, { replace: true });
-        // 创作页没有指定对话时始终从空白对话开始，不自动打开最近记录。
+        setSearchParams(current => {
+            current.set("session", activeSessionId);
+            return current;
+        }, { replace: true });
+        // 返回创作工具时恢复此页面正在使用的会话。
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [sessionParam, promptParam, runParam]);
 
@@ -297,7 +298,7 @@ export default function CreatePage() {
                 data: { dataUrl: image.dataUrl, storageKey: image.storageKey, width: image.width, height: image.height, bytes: image.bytes, mimeType: image.mimeType },
                 metadata: { source: "create-page", prompt: log.prompt },
             });
-            if (saved) toast.success("已加入我的资产", workbenchMessageOptions.success);
+            if (saved) toast.success("已加入素材库", workbenchMessageOptions.success);
             else toast.error("资产已发生变化，请重新确认。", workbenchMessageOptions.error);
         } catch {
             toast.error("图片尚未保存到我的资产，请重试。", workbenchMessageOptions.error);
@@ -311,7 +312,7 @@ export default function CreatePage() {
                 data: { url: video.url, storageKey: video.storageKey, width: video.width, height: video.height, bytes: video.bytes, mimeType: video.mimeType },
                 metadata: { source: "create-page", prompt: log.prompt },
             });
-            if (saved) toast.success("已加入我的资产", workbenchMessageOptions.success);
+            if (saved) toast.success("已加入素材库", workbenchMessageOptions.success);
             else toast.error("资产已发生变化，请重新确认。", workbenchMessageOptions.error);
         } catch {
             toast.error("视频尚未保存到我的资产，请重试。", workbenchMessageOptions.error);
@@ -326,6 +327,20 @@ export default function CreatePage() {
             saveAs(blob, `image-${image.id.slice(0, 8)}.png`);
         } catch {
             if (!signal.aborted) toast.error("图片暂时无法下载，请重试。", workbenchMessageOptions.error);
+        }
+    };
+
+    const saveAudio = async (log: AudioLog, audio: StoredOutputAudio) => {
+        try {
+            const saved = await saveGeneratedAsset({
+                kind: "audio", title: log.title || "生成音频", coverUrl: "", source: "创作",
+                data: { url: audio.url, storageKey: audio.storageKey, width: audio.width, height: audio.height, bytes: audio.bytes, mimeType: audio.mimeType },
+                metadata: { source: "create-page", prompt: log.prompt },
+            });
+            if (!saved) throw new Error("资产已发生变化");
+            toast.success("已加入素材库", workbenchMessageOptions.success);
+        } catch {
+            toast.error("音频暂时无法保存，请重试。", workbenchMessageOptions.error);
         }
     };
 
@@ -387,7 +402,10 @@ export default function CreatePage() {
         setActiveSessionId(id);
         setPrompt("");
         setReferences([]);
-        setSearchParams({ session: id }, { replace: true });
+        setSearchParams(current => {
+            current.set("session", id);
+            return current;
+        }, { replace: true });
     };
 
     const openSession = (id: string) => {
@@ -395,7 +413,10 @@ export default function CreatePage() {
         preview?.close();
         setActiveSessionId(id);
         applySessionMode(id);
-        setSearchParams({ session: id }, { replace: true });
+        setSearchParams(current => {
+            current.set("session", id);
+            return current;
+        }, { replace: true });
     };
 
     const deleteSession = async (id: string) => {
@@ -433,6 +454,7 @@ export default function CreatePage() {
         onDownloadImage: downloadImage,
         onSaveVideo: saveVideo,
         onDownloadVideo: downloadVideo,
+        onSaveAudio: saveAudio,
         onDownloadAudio: downloadAudio,
         onReuse: (log) => void reuse(log),
         onRegenerate: (log) => void regenerate(log),

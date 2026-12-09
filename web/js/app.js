@@ -1,3 +1,5 @@
+import { bindModelPicker, modelPickerFields } from './ai-model-picker.js';
+import { showCanvasFrame } from './canvas-frame.js';
 import {timelinePage, bindTimeline} from './timeline.js';
 import { bindIllustrations } from './illustrations.js';
 import { wireCharacterFilters } from './character-filter.js';
@@ -70,6 +72,7 @@ const navs = {
   characters: ["◉", "角色"],
   stories: ["≡", "剧情"],
   assets: ["▧", "媒体库"],
+  canvas: ["▱", "画布"],
   timeline: ["◷", "世界时间线"],
   relations: ["⌘", "图谱"],
   suggestions: ["✧", "分析"],
@@ -259,7 +262,7 @@ function route() {
 function sidebar() {
   const s = $("#side");
   const groups = [
-    ["创作资料", ["characters", "stories", "timeline", "assets"]],
+    ["创作资料", ["characters", "stories", "timeline", "assets", "canvas"]],
     ["分析与检索", ["relations", "suggestions", "search"]],
     ["项目管理", ["settings", "trash"]],
   ];
@@ -303,8 +306,10 @@ export async function refresh() {
     state.projects = projects;
     route();
     sidebar();
-    const m = $("#main");
+    const m = $("#archive-view");
     const p = state.project;
+    const canvasOwner = state.area === "canvas" ? p?.id : undefined;
+    showCanvasFrame(m, $("#canvas-workspace"), "project", canvasOwner);
     if (!p && state.area !== "trash" && state.area !== "settings") {
       m.innerHTML =
         heading("我的工作区") +
@@ -316,6 +321,7 @@ export async function refresh() {
         );
       return;
     }
+    if (canvasOwner) return;
     let rows = [[], [], []];
     if (p)
       rows = await Promise.all(
@@ -332,7 +338,7 @@ export async function refresh() {
     wireView();
   } catch (err) {
     if (request === state.token)
-      $("#main").innerHTML = empty(
+      $("#archive-view").innerHTML = empty(
         "无法读取工作区",
         err.message,
         btn("重新加载", "reload"),
@@ -1140,7 +1146,10 @@ register("ai-settings", async () => {
     '<p>此接口供本机已启用 AI 分析的项目共用。请填写所选协议的服务基础地址。</p>' +
     select("format", "接口格式", {responses:"OpenAI Responses",chat:"Chat Completions 兼容（含本地服务）"}, config.format || "responses") +
     field("base_url", "接口地址", config.base_url, "url", 'required') +
-    field("model", "模型名称", config.model, "text", 'required') +
+    field("model", "模型名称", config.model, "text", 'required list="ai-model-options"') +
+    modelPickerFields +
+    select("reasoning_effort", "思考等级", {auto:"跟随服务默认",none:"关闭",minimal:"极低",low:"低",medium:"中",high:"高",xhigh:"极高"}, config.reasoning_effort || "auto") +
+    '<p class="muted">可用等级取决于所选模型。接口不支持时可切回服务默认。</p>' +
     field("api_key", config.configured ? "API 密钥（留空保留当前密钥）" : "API 密钥", "", "password", 'autocomplete="new-password"') +
     (config.key_source === "local" ? '<label><input type="checkbox" name="clear_key">清除本机保存的密钥</label>' : '') +
     '<p class="muted">密钥由本机服务保存。启用分析后，所选服务会收到参与分析的角色资料与剧情原文。</p>',
@@ -1153,6 +1162,7 @@ register("ai-settings", async () => {
       notify("接口配置已保存");
       await refresh();
     });
+  bindModelPicker(api, "/ai-settings");
 });
 register("toggle-diff-ai", async (_id, button) => {
   button.disabled = true;

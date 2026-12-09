@@ -84,6 +84,7 @@ def request_summary(text, instructions):
     chat = endpoint.endswith('/chat/completions')
     if chat:
         payload = {'model': model, 'messages': [{'role':'system','content':instructions}, {'role':'user','content':text}]}
+    ai_config.apply_reasoning(payload, ai_config.settings())
     req = Request(endpoint, data=json.dumps(payload).encode(),
                   headers={**({'Authorization':'Bearer '+key} if key else {}), 'Content-Type': 'application/json'})
     try:

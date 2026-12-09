@@ -3,7 +3,7 @@ import { PluginPanels } from "@workbench/components/plugins/plugin-contributions
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { Group, LoaderCircle, Video } from "lucide-react";
 import { ArchiveProjectMedia, type ArchiveOutput } from "@workbench/components/canvas/archive-project-media";
 import { saveAs } from "file-saver";
@@ -31,7 +31,7 @@ import { CanvasChrome } from "@workbench/components/canvas/canvas-chrome";
 import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { CanvasSession } from "@workbench/lib/canvas/canvas-session";
-import { canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia } from "@infinite-canvas/plugin-sdk/builtin";
+import { canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia, canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import type { CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { registerChangedCanvasAssets } from "@workbench/lib/canvas/register-canvas-asset";
@@ -77,6 +77,7 @@ import { registerBuiltinNodes } from "@workbench/components/canvas/nodes/builtin
 import { CanvasRefreshShell } from "@workbench/components/canvas/canvas-refresh-shell";
 import { ConnectionCreateMenu, NodeCreateMenu, type PendingConnectionCreate } from "@workbench/components/canvas/canvas-create-menus";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { canvasOwnerPath, ownerKey, readArchiveOwner } from "@workbench/lib/canvas/archive-owner";
 import { type ConnectionHandle, type ContextMenuState, type SelectionBox, type ViewportTransform } from "@workbench/types/canvas";
 import { pasteSystemClipboard } from "./clipboard";
 
@@ -96,6 +97,13 @@ const CONNECTION_NODE_HIT_PADDING = 32;
 export default function CanvasPage() {
     const { id: projectId = "" } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const search = useLocation().search;
+    const owner = useCanvasStore(state => state.projects.find(project => project.id === projectId)?.archiveOwner);
+    const params = new URLSearchParams(search);
+    const requestedOwner = readArchiveOwner(params);
+    const scopeMismatch = ownerKey(requestedOwner) !== ownerKey(owner);
+    const invalidScope = !requestedOwner && (params.has("owner") || params.has("ownerId"));
+    const listPath = canvasOwnerPath(requestedOwner ?? owner);
     const hydrated = useCanvasStore((state) => state.hydrated);
     const reloadVersion = useCanvasStore((state) => state.reloads[projectId] ?? 0);
     const deletionStatus = useCanvasStore((state) => state.projectDeletions[projectId]);
@@ -105,7 +113,8 @@ export default function CanvasPage() {
     useEffect(() => {
         if (!hydrated || deletionStatus) return;
         const project = useCanvasStore.getState().openProject(projectId);
-        if (!project) { navigate("/canvas", { replace: true }); return; }
+        if (invalidScope || !project || (scopeMismatch && requestedOwner)) { navigate(listPath, { replace: true }); return; }
+        if (scopeMismatch) { navigate(canvasOwnerPath(project.archiveOwner, projectId), { replace: true }); return; }
         const nodes = resetInterruptedGeneration(project.nodes, projectId, Boolean(models.tasks));
         const restored = { ...project, nodes };
         if (nodes.some((node, i) => node !== project.nodes[i])) useCanvasStore.getState().updateProject(projectId, { nodes });
@@ -115,13 +124,13 @@ export default function CanvasPage() {
         });
         setOpened({ project: restored, session, reloadVersion });
         return () => { unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
-    }, [deletionStatus, exists, hydrated, navigate, projectId, reloadVersion]);
+    }, [deletionStatus, exists, hydrated, invalidScope, listPath, navigate, projectId, reloadVersion, scopeMismatch]);
     if (deletionStatus) return (
         <main className="flex h-full flex-col items-center justify-center gap-4 bg-background text-foreground">
             <p role="status">{deletionStatus === "pending" ? "正在删除画布…" : "画布尚未删除完成，请重试。"}</p>
             <div className="flex gap-2">
                 {deletionStatus === "error" && <Button variant="outline" size="sm" className="text-destructive" onClick={() => void deleteProjects([projectId])}>重试删除</Button>}
-                <Button variant="outline" size="sm" onClick={() => navigate("/canvas")}>返回画布列表</Button>
+                <Button variant="outline" size="sm" onClick={() => navigate(listPath)}>返回画布列表</Button>
             </div>
         </main>
     );
@@ -352,7 +361,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
         const updateSize = () => {
             const rect = el.getBoundingClientRect();
-            setSize({ width: rect.width, height: rect.height });
+            if (rect.width && rect.height) setSize({ width: rect.width, height: rect.height });
         };
 
         updateSize();
@@ -575,7 +584,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     useEffect(() => {
         if (!referencePickerNodeId) return;
         const exit = (event: KeyboardEvent) => {
-            if (event.key !== "Escape") return;
+            if (event.key !== "Escape" || !containerRef.current?.getClientRects().length) return;
             event.preventDefault();
             event.stopImmediatePropagation();
             exitNodeReferenceSelection();
@@ -933,6 +942,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
+            if (!containerRef.current?.getClientRects().length) return;
             const target = event.target instanceof Element ? event.target : null;
             if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || target?.closest("[contenteditable='true'],[data-canvas-no-zoom],[data-canvas-shortcuts-ignore],[role='dialog'][aria-modal='true']")) return;
 
@@ -1104,13 +1114,20 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
             <PluginPanels />
             <section className="relative min-w-0 flex-1 overflow-hidden">
                 {view ? <CanvasChrome session={session} view={view} onArchivePicker={() => setArchivePickerOpen(true)} /> : null}
-                {archivePickerOpen && <ArchiveProjectMedia signal={session.signal} close={() => setArchivePickerOpen(false)}
-                    insert={async (file, signal) => {
+                {archivePickerOpen && <ArchiveProjectMedia owner={project.archiveOwner} signal={session.signal} close={() => setArchivePickerOpen(false)}
+                    insert={async (asset, signal) => {
+                        const position = getCanvasCenter!();
+                        const options = { ...commandOptions, signal };
+                        if (!(asset instanceof File)) {
+                            await executeCommand(canvasInsertAsset, { asset, position }, options);
+                            await useCanvasStore.getState().flush(session.projectId);
+                            return;
+                        }
                         const before = session.getSnapshot().nodes;
-                        const snapshot = await executeCommand(canvasImportMedia, { files: [file], position: getCanvasCenter!() }, { ...commandOptions, signal });
+                        const snapshot = await executeCommand(canvasImportMedia, { files: [asset], position }, options);
                         if (!signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
                     }} />}
-                {archiveOutput && <ArchiveProjectMedia signal={session.signal} output={archiveOutput} close={() => setArchiveOutput(undefined)} />}
+                {archiveOutput && <ArchiveProjectMedia owner={project.archiveOwner} signal={session.signal} output={archiveOutput} close={() => setArchiveOutput(undefined)} />}
 
                 <InfiniteCanvas
                     containerRef={containerRef}

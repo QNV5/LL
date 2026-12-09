@@ -74,7 +74,10 @@ export function AgentPanel() {
                         <PanelHeaderAction label="收起面板" onClick={() => useAgentStore.getState().closePanel()}><PanelRightClose className="size-4" /></PanelHeaderAction>
                     </>}
                 />
-                {activeTab === "chat" ? <AgentChat key={projectId} /> : <AgentHistoryView />}
+                <div hidden={activeTab !== "chat"} className="min-h-0 flex-1">
+                    <div className="flex h-full min-h-0 flex-col"><AgentChat key={projectId} /></div>
+                </div>
+                {activeTab === "history" && <AgentHistoryView />}
             </motion.aside>
         </motion.div>
     );

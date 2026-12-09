@@ -27,6 +27,7 @@ def dispatch(handler, method):
     body = json.loads(handler.rfile.read(handler.length(32 * 1024 * 1024)))
     if not isinstance(body, dict) or body.get('model') != model or handler.headers.get('X-Archive-Agent-Format') != settings['format']:
         raise Error(409, '档案库文本模型配置已变更，请重试')
+    ai_config.apply_reasoning(body, settings)
     headers = {'Content-Type': 'application/json', 'Accept': 'text/event-stream, application/json'}
     if key:
         headers['Authorization'] = 'Bearer ' + key

@@ -1,6 +1,7 @@
+import { canvasOwnerPath } from "@workbench/lib/canvas/archive-owner";
 import { useRef } from "react";
-import { Check, Download, LoaderCircle, Pencil, Trash2, X } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Check, Download, FolderOpen, LoaderCircle, Pencil, Trash2, X } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 
@@ -12,7 +13,6 @@ import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-act
 export function CanvasProjectCard({ project }: { project: CanvasProject }) {
     const exportProjects = useProjectExport();
     const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
     const { scope, renameProject } = useCanvasProjectActions(`project-card:${project.id}`);
     const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
     const editingId = useCanvasUiStore((state) => state.editingProjectId);
@@ -26,9 +26,7 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
     const editing = editingId === project.id && !deletionStatus;
     const titleEdit = useRef<{ title: string; pending: boolean } | null>(editing ? { title: editingTitle, pending: false } : null);
     const selected = selectedIds.includes(project.id);
-    const open = () => {
-        navigate(`/canvas/${project.id}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`);
-    };
+    const open = () => navigate(canvasOwnerPath(project.archiveOwner, project.id));
     const beginTitleEditing = () => {
         titleEdit.current = { title: project.title, pending: false };
         startEditing(project.id, project.title);
@@ -56,7 +54,7 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
     };
 
     return (
-        <article className="group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 transition hover:bg-[#ebe6dc] dark:bg-white/5 dark:hover:bg-white/10" onClick={() => !editing && open()}>
+        <article className="group flex min-h-44 cursor-pointer flex-col justify-between rounded-2xl bg-[#f1eee8] p-5 transition hover:bg-[#ebe6dc] dark:bg-white/5 dark:hover:bg-white/10" onClick={() => { if (!editing && !deletionStatus) open(); }}>
             <div className="flex items-start gap-3">
                 <input
                     type="checkbox"
@@ -72,6 +70,7 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
                     <button
                         type="button"
                         className="min-w-0 cursor-pointer text-left"
+                        disabled={Boolean(deletionStatus)}
                         onClick={(event) => {
                             event.stopPropagation();
                             open();
@@ -94,8 +93,9 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
                         </>
                     ) : (
                         <>
-                            <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={() => void exportProjects([project], project.title || "画布")} aria-label="导出"><Download className="size-4" /></Button>
-                            <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={beginTitleEditing} aria-label="重命名"><Pencil className="size-4" /></Button>
+                            <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={open} aria-label="编辑画布" title="编辑画布"><FolderOpen className="size-4" /></Button>
+                            <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={() => void exportProjects([project], project.title || "画布")} aria-label="下载画布" title="下载画布"><Download className="size-4" /></Button>
+                            <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={beginTitleEditing} aria-label="重命名" title="重命名"><Pencil className="size-4" /></Button>
                             <Button variant="ghost" size="icon-xs" disabled={deletionStatus === "pending"} aria-busy={deletionStatus === "pending"} onClick={() => setDeleteIds([project.id])} aria-label={deletionStatus === "error" ? "重试删除" : "删除"}>
                                 {deletionStatus === "pending" ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
                             </Button>

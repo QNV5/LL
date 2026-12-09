@@ -27,6 +27,7 @@ export type CreateEntryActions = {
     onDownloadImage: (image: StoredOutputImage) => Promise<void>;
     onSaveVideo: (log: VideoLog, video: StoredOutputVideo) => Promise<void>;
     onDownloadVideo: (video: StoredOutputVideo) => Promise<void>;
+    onSaveAudio: (log: AudioLog, audio: StoredOutputAudio) => Promise<void>;
     onDownloadAudio: (audio: StoredOutputAudio) => Promise<void>;
     onReuse: (log: CreateLog) => void;
     onRegenerate: (log: CreateLog) => void;
@@ -111,7 +112,7 @@ function ImageResult({ log, image, index, actions }: { log: ImageLog; image: Sto
                 {image.width && image.height ? `${image.width} × ${image.height}` : "— × —"} · {formatBytes(image.bytes)} · {formatDuration(image.durationMs)}
             </p>
             <div className="flex gap-1">
-                <ResultButton label="加入资产" busy={saving} icon={<FolderPlus className="size-3.5" />} onClick={async () => {
+                <ResultButton label="加入素材库" busy={saving} icon={<FolderPlus className="size-3.5" />} onClick={async () => {
                     setSaving(true);
                     try { await actions.onSaveImage(log, image); } finally { setSaving(false); }
                 }} />
@@ -157,7 +158,7 @@ function VideoResult({ log, video, actions }: { log: VideoLog; video: StoredOutp
             <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5">
                 <p className="min-w-0 truncate text-[11px] tabular-nums text-muted-foreground">{`${video.width} × ${video.height} · ${formatBytes(video.bytes)} · ${formatDuration(video.durationMs)}`}</p>
                 <div className="flex shrink-0 gap-1">
-                    <ResultButton label="加入资产" busy={saving} icon={<FolderPlus className="size-3.5" />} onClick={async () => {
+                    <ResultButton label="加入素材库" busy={saving} icon={<FolderPlus className="size-3.5" />} onClick={async () => {
                         setSaving(true);
                         try { await actions.onSaveVideo(log, video); } finally { setSaving(false); }
                     }} />
@@ -184,6 +185,7 @@ function AudioResults({ log, actions }: { log: AudioLog; actions: CreateEntryAct
 }
 
 function AudioResult({ log, audio, actions }: { log: AudioLog; audio: StoredOutputAudio; actions: CreateEntryActions }) {
+    const [saving, setSaving] = useState(false);
     return (
         <div className="max-w-[480px] overflow-hidden rounded-xl border bg-background">
             <div className="p-3">
@@ -192,6 +194,10 @@ function AudioResult({ log, audio, actions }: { log: AudioLog; audio: StoredOutp
             <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5">
                 <p className="min-w-0 truncate text-[11px] tabular-nums text-muted-foreground">{`${formatBytes(audio.bytes)} · ${audioFormatLabel(log.config.audioFormat)} · ${audioVoiceLabel(log.config.audioVoice)}`}</p>
                 <div className="flex shrink-0 gap-1">
+                    <ResultButton label="加入素材库" busy={saving} icon={<FolderPlus className="size-3.5" />} onClick={async () => {
+                        setSaving(true);
+                        try { await actions.onSaveAudio(log, audio); } finally { setSaving(false); }
+                    }} />
                     <ResultButton label="下载" icon={<Download className="size-3.5" />} onClick={() => void actions.onDownloadAudio(audio)} />
                 </div>
             </div>
@@ -200,7 +206,7 @@ function AudioResult({ log, audio, actions }: { log: AudioLog; audio: StoredOutp
 }
 
 function ResultButton({ label, icon, busy, onClick }: { label: string; icon: ReactNode; busy?: boolean; onClick: () => void }) {
-    return <Button variant="outline" size="xs" className="min-w-0 text-[11px]" aria-busy={busy} onClick={onClick}>{busy ? <LoaderCircle className="size-3.5 animate-spin" /> : icon}<span className="truncate">{label}</span></Button>;
+    return <Button variant="outline" size="xs" className="min-w-0 text-[11px]" aria-busy={busy} disabled={busy} onClick={onClick}>{busy ? <LoaderCircle className="size-3.5 animate-spin" /> : icon}<span className="truncate">{label}</span></Button>;
 }
 
 function PendingResult({ kind }: { kind: "image" | "video" | "audio" }) {

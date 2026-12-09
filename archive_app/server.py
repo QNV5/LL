@@ -1,5 +1,5 @@
 """Local single-user character archive. Run: python server.py"""
-from archive_app.ai import canvas_agent
+from archive_app.ai import canvas_agent, model_discovery
 
 import argparse
 import hashlib
@@ -107,18 +107,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Referrer-Policy', 'no-referrer')
         if self.canvas_page:
-            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' blob: 'unsafe-eval'; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; connect-src 'self' https: http: blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' blob: 'unsafe-eval'; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; connect-src 'self' https: http: blob: data:; worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'none'; object-src 'none'")
         else:
             self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
         super().end_headers()
 
     def payload(self,status,value):
         data=json.dumps(value,ensure_ascii=False,allow_nan=False).encode('utf-8')
-        self.send_response(status)
-        self.send_header('Content-Type','application/json; charset=utf-8')
-        self.send_header('Content-Length',str(len(data)))
-        self.end_headers()
-        if self.command!='HEAD': self.wfile.write(data)
+        try:
+            self.send_response(status)
+            self.send_header('Content-Type','application/json; charset=utf-8')
+            self.send_header('Content-Length',str(len(data)))
+            self.end_headers()
+            if self.command != 'HEAD':
+                self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     def length(self, limit):
         try: size=int(self.headers.get('Content-Length','0'))
@@ -204,6 +208,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get_content_type()!='application/json': raise Error(415, '需要 JSON 请求')
             body = json.loads(self.rfile.read(self.length(256*1024)))
             return self.payload(200, illustration.generate(connect,self.server.db_path,parts[1],body))
+        if parts in (['ai-settings', 'models'], ['image-settings', 'models']) and method == 'POST':
+            body = json.loads(self.rfile.read(self.length(16384)))
+            with ai_config.for_database(self.server.db_path, image=parts[0]=='image-settings'):
+                return self.payload(200, model_discovery.discover(body, image=parts[0]=='image-settings'))
+        if parts == ['canvas-image'] and method == 'POST':
+            body = json.loads(self.rfile.read(self.length(64 * 1024 * 1024)))
+            with ai_config.for_database(self.server.db_path, image=True):
+                return self.payload(200, illustration.canvas_images(body))
         if parts in (['ai-settings'], ['image-settings']):
             with ai_config.for_database(self.server.db_path, image=parts==['image-settings']):
                 if method=='GET':

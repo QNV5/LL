@@ -1,3 +1,4 @@
+import { SaveTextAssetButton } from "@workbench/components/canvas/save-text-asset-button";
 import type { ReactNode } from "react";
 import { ArrowDownLeft, ArrowUpRight, Brain, Database, Gauge, CheckCircle2, Circle, CircleDot, Sparkles } from "lucide-react";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
@@ -97,6 +98,8 @@ function AgentItem({ item, logs, config, actions, onConfirmGeneration, onRejectG
         <Message from="assistant" className="max-w-full">
             {item.reasoning ? <Reasoning isStreaming={item.status === "running"}><ReasoningTrigger /><ReasoningContent>{item.reasoning}</ReasoningContent></Reasoning> : null}
             {item.text ? <MessageResponse className="agent-streamdown" isAnimating={item.status === "running"} lineNumbers={false} controls={{ code: { copy: true, download: false }, table: { copy: true, download: false, fullscreen: false } }} translations={{ copyCode: "复制代码", copied: "已复制", copyLink: "复制链接" }}>{item.text}</MessageResponse> : null}
+
+            {item.status === "done" && item.text?.trim() ? <div className="mt-2"><SaveTextAssetButton content={item.text} resultId={item.id} /></div> : null}
         </Message>
     );
 }

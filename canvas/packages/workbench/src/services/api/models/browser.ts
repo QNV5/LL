@@ -1,3 +1,5 @@
+import { archiveImageGroup, archiveTextGroup } from "../archive-channel-ids";
+import { getArchiveAgentModel, runArchiveAgent } from "../archive-agent";
 import { network } from "@workbench/services/network/runtime";
 import { executeModel } from "@infinite-canvas/model-runtime/execute";
 import type { ModelCall } from "@infinite-canvas/shared/model-execution";
@@ -54,11 +56,43 @@ export function createBrowserModels(): ModelAdapter {
             }
         },
         async generateImages({ call, images, ...request }, options) {
+            if (call.groupId === archiveImageGroup) {
+                const signal = options?.signal;
+                const sources = await readReferences(images.map(media => ({ media, kind: "image" as const })), signal);
+                const response = await fetch("/api/canvas-image", {
+                    method: "POST", headers: { "Content-Type": "application/json" }, signal,
+                    body: JSON.stringify({ model: call.model, prompt: request.prompt, images: sources,
+                        count: request.options.count, size: request.options.size, quality: request.options.quality }),
+                });
+                if (!response.ok) {
+                    const data = await response.json().catch(() => null);
+                    const code = response.status === 503 ? "MODEL_NETWORK" : "MODEL_FAILED";
+                    const detail = typeof data?.message === "string" ? data.message : "档案库生图接口请求失败";
+                    throw new ModelExecutionError(code, detail);
+                }
+                return response.json();
+            }
             return executeModel({ ...browserRun(call, options), ...request, action: "image", inputs: async (signal) => ({
                 images: await readReferences(images.map((media) => ({ media, kind: "image" as const })), signal),
             }) }, createBrowserScriptHost(options?.signal));
         },
         async generateText({ call, messages }, { signal, onEvent }) {
+            if (call.groupId === archiveTextGroup) {
+                const model = await getArchiveAgentModel(signal);
+                if (model.model !== call.model) throw new Error("档案库文本模型已变更，请刷新画布");
+                const result = await runArchiveAgent(model, {
+                    signal, onDelta: text => onEvent({ type: "text", text }),
+                    messages: await Promise.all(messages.map(async message => ({
+                        role: message.role,
+                        content: typeof message.content === "string" ? message.content : await Promise.all(message.content.map(async part => {
+                            if (part.type === "text") return part;
+                            const [image] = await readReferences([{ media: part.image_url, kind: "image" }], signal);
+                            return { type: "file", data: image, mediaType: image.match(/^data:([^;,]+)/)?.[1] ?? "image/png" };
+                        })),
+                    }))),
+                });
+                return result.text;
+            }
             return executeModel({ ...browserRun(call, { signal }), action: "text", onDelta: (text) => onEvent({ type: "text", text }), inputs: async (signal) => {
                 const images = await readReferences(messages.flatMap((message) => typeof message.content === "string" ? [] : message.content.flatMap((part) => part.type === "image_url" ? [{ media: part.image_url, kind: "image" as const }] : [])), signal);
                 let index = 0;
