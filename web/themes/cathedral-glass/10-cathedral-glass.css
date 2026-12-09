@@ -1,4 +1,4 @@
-/* 暮光回廊主题：在 config.json 中将 theme 改为 default 后重启，可恢复基础主题。 */
+/* 暮光回廊主题：在「设置 → 外观」选择「基础样式」即可恢复。 */
 /* 背景图片为用户提供的本地图片；绝对路径确保所有页面均可加载。 */
 :root {
   color-scheme: dark;
@@ -11,9 +11,9 @@
   --pale: rgba(132, 178, 211, .18);
   --red: #ffb9b9;
   /* 调整下面三个变量，可统一修改磨砂透明度、模糊半径和圆角。 */
-  --glass: rgba(24, 38, 51, .64);
+  --glass: rgba(24, 38, 51, .82);
   --glass-blur: 20px;
-  --glass-radius: 18px;
+  --glass-radius: 16px;
   background: #111a22;
 }
 

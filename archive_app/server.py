@@ -177,6 +177,15 @@ class Handler(BaseHTTPRequestHandler):
         if parts==['status'] and method=='GET':
             with ai_config.for_database(self.server.db_path):
                 return self.payload(200,{'openai_configured':ai_config.settings()['configured'], 'edition':'local', 'version':release_version()})
+        if parts == ['theme']:
+            if method == 'GET':
+                return self.payload(200, self.server.theme.settings())
+            if method != 'PATCH':
+                raise Error(405, '不支持此操作')
+            if self.headers.get_content_type() != 'application/json':
+                raise Error(415, '需要 JSON 请求')
+            body = json.loads(self.rfile.read(self.length(4096)))
+            return self.payload(200, self.server.theme.update(body))
         if parts in (['backups'], ['backups', 'run']):
             if parts == ['backups'] and method == 'GET':
                 return self.payload(200, backups.settings(self.server.db_path))

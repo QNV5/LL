@@ -1,0 +1,87 @@
+body { line-height: 1.5; }
+a { color: var(--accent); }
+h1, h2, h3 { line-height: 1.25; }
+h1 { font-size: clamp(1.75rem, 1.35rem + 1.6vw, 2.5rem); font-weight: 700; }
+h2 { font-weight: 650; }
+.brand { letter-spacing: -0.025em; font-weight: 700; }
+.work-label, .overline { color: var(--muted); }
+.overline { font-weight: 600; }
+
+.site-head { background: var(--panel); }
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .site-head {
+    background: var(--apple-topbar);
+    -webkit-backdrop-filter: blur(var(--apple-blur));
+    backdrop-filter: blur(var(--apple-blur));
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .site-head { background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+#side { background: var(--sidebar-surface); }
+.nav-section h2 { font-weight: 650; }
+.nav-btn { border-radius: var(--apple-control-radius); }
+.nav-btn:not(.active):hover { background: var(--panel); }
+.nav-btn.active {
+  color: var(--accent-hover);
+  background: var(--apple-selected);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 700;
+}
+
+:is(button, .button) {
+  border-radius: var(--apple-control-radius);
+  border-color: var(--apple-control-border);
+  transition: background-color var(--apple-motion), border-color var(--apple-motion);
+}
+:is(button, .button):where(:not(.primary, .nav-btn, .text-btn, .title-btn, :disabled)):hover {
+  background: var(--pale);
+  border-color: var(--accent);
+}
+.brand-icon, .primary { background: var(--apple-action); color: var(--apple-on-accent); }
+.primary { border-color: var(--accent); }
+.primary:hover { background: var(--apple-action-hover); border-color: var(--accent-hover); color: var(--apple-on-accent); }
+:is(button, .button).danger:not(.primary) { color: var(--red); }
+:is(button, .button):disabled { opacity: 1; color: var(--muted); background: var(--apple-sunken); border-color: var(--line); }
+
+:is(input, select, textarea) { background-color: var(--panel); border-color: var(--apple-control-border); border-radius: var(--apple-control-radius); }
+:is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+select option { background: var(--panel); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tile :focus-visible { outline-offset: -2px; }
+
+:is(.panel, .tile, .row, .media-detail-stage, #filters) { box-shadow: var(--apple-card-shadow); }
+:is(.media-detail-stage, #filters) { border-radius: var(--panel-radius); }
+@media (min-width: 761px) {
+  .panel:not(.character-identity), .tile-body { padding: 24px; }
+}
+:is(.initial, .cover, .character-identity-cover, .media-preview, .profile-portrait) { background: var(--apple-sunken); }
+:is(.initial, .cover) { font-family: inherit; font-weight: 650; color: var(--muted); }
+.chip, .character-badges > span { background: var(--pale); color: var(--accent-hover); }
+.empty { background: transparent; border-color: var(--apple-control-border); }
+:is(.hint, .readonly) { background: var(--apple-sunken); border-left: 0; border-radius: var(--apple-control-radius); }
+
+.tabs button, .character-tabs button { border-radius: var(--apple-control-radius); }
+.tabs .selected { background: var(--pale); color: var(--accent-hover); font-weight: 700; box-shadow: inset 0 -2px var(--accent); }
+.tabs .selected:hover { background: var(--apple-selected); }
+.world-events > li::before { box-shadow: 0 0 0 3px var(--paper); }
+
+dialog, #project-editor { border-radius: var(--panel-radius); box-shadow: var(--apple-raised-shadow); }
+dialog::backdrop { background: var(--apple-scrim); }
+#notice:not(:empty) { background: var(--ink); color: var(--panel); }
+#notice:not(:empty), .reload-notice { border-radius: var(--apple-control-radius); box-shadow: var(--apple-raised-shadow); }
+
+@media (prefers-color-scheme: dark) {
+  .skip:focus { background: var(--panel); }
+  .story-diff del { background: var(--apple-diff-removed-bg); color: var(--red); }
+  .story-diff ins { background: var(--apple-diff-added-bg); color: var(--apple-diff-added-text); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(button, .button) { transition: none; }
+}
+@media (forced-colors: active) {
+  .nav-btn.active, .tabs .selected { outline: 1px solid Highlight; outline-offset: -1px; }
+  .nav-btn.active:focus-visible, .tabs .selected:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}

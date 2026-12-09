@@ -1198,11 +1198,13 @@ async function backupPanel() {
     return '<section class="panel"><h2>整库备份</h2><p>请重启档案库后台以使用备份功能。</p></section>';
   }
   const last = config.last;
-  return `<section class="panel"><h2>整库备份</h2><p>包含所有项目、版本历史、私密备注及原始媒体。备份包未加密。</p>
-    <p>定时备份 · ${config.enabled ? '每天 ' + esc(config.time) + '（服务器本地时间）' : '已关闭'}</p>
-    <p>保存目录 · ${esc(config.directory)}</p><p>自动上传 · ${esc(config.remote || '已关闭')}</p>
-    ${last ? `<p>最近一次 · ${esc(last.at)} · ${esc(last.message)}</p>${last.file ? `<p>${esc(last.file)}</p>` : ''}` : ''}
-    <div class="actions">${btn('立即备份', 'backup-run')}${btn('备份设置', 'backup-config')}</div></section>`;
+  return `<section class="panel"><h2>整库备份</h2><p class="muted">包含所有项目、版本历史、私密备注及原始媒体。备份包未加密。</p>
+    <dl class="settings-details">
+      <dt>定时备份</dt><dd>${config.enabled ? '每天 ' + esc(config.time) + '（服务器本地时间）' : '已关闭'}</dd>
+      <dt>保存目录</dt><dd>${esc(config.directory)}</dd>
+      <dt>自动上传</dt><dd>${esc(config.remote || '已关闭')}</dd>
+      ${last ? `<dt>最近一次</dt><dd>${esc(last.at)} · ${esc(last.message)}${last.file ? `<span>${esc(last.file)}</span>` : ''}</dd>` : ''}
+    </dl><div class="actions">${btn('立即备份', 'backup-run')}${btn('备份设置', 'backup-config')}</div></section>`;
 }
 register('backup-config', async () => {
   const config = await api('/backups');
@@ -1227,40 +1229,83 @@ register('backup-run', async (_id, button) => {
     button.textContent = '立即备份';
   }
 });
-async function aiSettingsPanel(project) {
+async function aiSettingsPanel() {
   const [text, image] = await Promise.all([api('/ai-settings'), api('/image-settings').catch(error => {
     if (error.status === 404) return null;
     throw error;
   })]);
   const model = config => config.configured ? `已配置 · ${esc(config.model)}` : '尚未配置';
-  const imageRow = image ? `<p>${model(image)}</p>${btn('配置生图接口', 'image-settings')}` :
-    '<p>当前后台缺少生图接口，请关闭旧档案库进程并重新启动。</p>';
-  const projectRow = project ? `<div><h3>本项目 AI 功能</h3><p>关系分析 · ${esc(labels.ai[project.ai_mode])}　剧情差异总结 · ${project.diff_ai_enabled ? '已开启' : '已关闭'}</p>
-    ${editAllowed() ? `<div class="actions">${btn('选择项目分析模式', 'edit-project')}${btn(project.diff_ai_enabled ? '关闭 AI 差异总结' : '开启 AI 差异总结', 'toggle-diff-ai')}</div>` : ''}</div>` : '';
-  return `<section class="panel ai-settings-panel"><h2>AI 配置</h2><p>文本和生图接口供本机项目共用。</p>
-    <div><h3>文本分析与提示词润色</h3><p>${model(text)}</p>${btn('配置文本接口', 'ai-settings')}</div>
-    <div><h3>AI 生图</h3>${imageRow}</div>${projectRow}</section>`;
+  return `<section class="panel"><h2>AI 接口</h2><p class="muted">文本和生图接口供本机项目共用。</p>
+    <div class="settings-row"><div><h3>文本分析与提示词润色</h3><p class="muted">${model(text)}</p></div>${btn('配置文本接口', 'ai-settings')}</div>
+    <div class="settings-row"><div><h3>AI 生图</h3><p class="muted">${image ? model(image) : '当前后台缺少生图接口，请关闭旧档案库进程并重新启动。'}</p></div>
+      ${image ? btn('配置生图接口', 'image-settings') : ''}</div></section>`;
 }
+
+const themeLabel = name => name === 'default' ? '基础样式' : name === 'cathedral-glass' ? '暮光回廊' : name;
+async function appearancePanel() {
+  const config = await api('/theme').catch(() => null);
+  if (!config) return '<section class="panel"><h2>外观</h2><p>暂时无法读取主题，请刷新后重试。</p></section>';
+  return `<section class="panel"><h2>外观</h2>
+    <p class="muted">更改主题会重新加载当前页面，但不需要重启服务。</p>
+    <form id="theme-form" aria-describedby="theme-error">
+      ${select('theme', '界面主题', Object.fromEntries(config.themes.map(name => [name, themeLabel(name)])), config.theme)}
+      <button class="primary" type="submit">应用主题</button>
+    </form><p class="form-error theme-error" id="theme-error" role="alert" hidden></p></section>`;
+}
+document.addEventListener('submit', async event => {
+  const form = event.target;
+  if (form.id !== 'theme-form') return;
+  event.preventDefault();
+  const {theme} = form.elements;
+  const button = form.querySelector('button[type="submit"]');
+  if (button.disabled) return;
+  const error = $('#theme-error');
+  error.hidden = true;
+  const name = theme.value;
+  theme.disabled = button.disabled = true;
+  button.textContent = '正在应用…';
+  try {
+    await api('/theme', 'PATCH', {theme: name});
+    location.reload();
+  } catch (err) {
+    error.textContent = err.message;
+    error.hidden = false;
+    theme.disabled = button.disabled = false;
+    button.textContent = '应用主题';
+  }
+});
 
 async function settingsPage() {
   const p = state.project;
   const status = await api("/status");
-  const releases = `<section class="panel"><h2>版本与更新</h2><p>${status.version ? `当前版本 v${esc(status.version)}` : "当前后台未提供版本号"}</p><a class="button" href="/changelog.html">查看更新日志</a></section>`;
-  const [backup, aiPanel] = await Promise.all([backupPanel(), aiSettingsPanel(p)]);
-  if (!p) return heading("设置") + '<div class="settings-modules">' + aiPanel + backup + releases + '</div>';
+  const releases = `<section class="panel"><h2>版本与更新</h2><p class="muted">${status.version ? `当前版本 v${esc(status.version)}` : "当前后台未提供版本号"}</p><a class="button" href="/changelog.html">查看更新日志</a></section>`;
+  const [appearance, backup, aiPanel] = await Promise.all([appearancePanel(), backupPanel(), aiSettingsPanel()]);
+  const globalSettings = `<section class="settings-group" aria-labelledby="settings-global-title">
+    <header class="settings-group-head"><h2 id="settings-global-title">应用设置</h2><p class="muted">适用于本机档案库。</p></header>
+    ${appearance}${aiPanel}${backup}${releases}</section>`;
+  if (!p) return heading("设置") + `<div class="settings-modules">${globalSettings}</div>`;
   const customOptions = await api(`/projects/${seg(p.id)}/options`).catch(error => {
     if (error.status === 404 && error.message === '接口不存在') return null;
     throw error;
   });
   const optionsPanel = customOptions ? optionPanel(customOptions) :
     '<section class="panel"><h2>项目自定义选项</h2><p>要添加关系类型、角色定位或剧情状态，请先关闭档案库服务窗口，再双击「启动档案库.cmd」并刷新此页。</p></section>';
-  return (
-    heading(
-      "项目设置",
-      editAllowed() ? btn("编辑项目", "edit-project", "", "primary") : "",
-    ) + '<div class="settings-modules">' + aiPanel + optionsPanel + backup + releases +
-    `<section class="panel"><h2>${esc(p.name)}</h2><p>${esc(p.type)}</p><p class="prose">${esc(p.description)}</p><p>关系分析 · ${esc(labels.ai[p.ai_mode])}</p><p>项目状态 · ${p.archived ? "已归档" : "可编辑"}</p></section><section class="panel"><h2>项目管理</h2><div class="actions"><a class="button" href="/exchange.html">资料包导入导出</a>${btn(p.archived ? "取消归档" : "归档项目", "archive-project")}${btn("删除项目", "delete-project", "", "danger")}</div></section></div>`
-  );
+  return heading("设置") + `<div class="settings-modules">
+    <section class="settings-group" aria-labelledby="settings-project-title">
+      <header class="settings-group-head"><h2 id="settings-project-title">项目设置</h2><p class="muted">仅影响当前项目。</p></header>
+      <section class="panel"><h2>项目概览</h2>
+        <dl class="settings-details"><dt>项目名称</dt><dd>${esc(p.name)}</dd><dt>项目类型</dt><dd>${esc(p.type)}</dd>
+          <dt>项目状态</dt><dd>${p.archived ? "已归档" : "可编辑"}</dd></dl>
+        ${p.description ? `<p class="prose">${esc(p.description)}</p>` : ''}
+        ${editAllowed() ? btn("编辑项目", "edit-project", "", "primary") : ''}</section>
+      <section class="panel"><h2>项目 AI 功能</h2>
+        <dl class="settings-details"><dt>关系分析</dt><dd>${esc(labels.ai[p.ai_mode])}</dd>
+          <dt>剧情差异总结</dt><dd>${p.diff_ai_enabled ? '已开启' : '已关闭'}</dd></dl>
+        ${editAllowed() ? `<div class="actions">${btn('选择项目分析模式', 'edit-project')}${btn(p.diff_ai_enabled ? '关闭 AI 差异总结' : '开启 AI 差异总结', 'toggle-diff-ai')}</div>` : ''}</section>
+      ${optionsPanel}
+      <section class="panel"><h2>项目管理</h2><div class="actions"><a class="button" href="/exchange.html">资料包导入导出</a>${btn(p.archived ? "取消归档" : "归档项目", "archive-project")}</div>
+        <div class="settings-row settings-delete"><div><h3>删除项目</h3><p class="muted">将项目及其资料移至项目回收站。</p></div>${btn("删除项目", "delete-project", "", "danger")}</div></section>
+    </section>${globalSettings}</div>`;
 }
 const views = {
   characters: characterPage,
