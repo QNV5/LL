@@ -1146,7 +1146,7 @@ register("ai-settings", async () => {
     '<p>此接口供本机已启用 AI 分析的项目共用。请填写所选协议的服务基础地址。</p>' +
     select("format", "接口格式", {responses:"OpenAI Responses",chat:"Chat Completions 兼容（含本地服务）"}, config.format || "responses") +
     field("base_url", "接口地址", config.base_url, "url", 'required') +
-    field("model", "模型名称", config.model, "text", 'required list="ai-model-options"') +
+    field("model", "模型名称", config.model, "text", 'required') +
     modelPickerFields +
     select("reasoning_effort", "思考等级", {auto:"跟随服务默认",none:"关闭",minimal:"极低",low:"低",medium:"中",high:"高",xhigh:"极高"}, config.reasoning_effort || "auto") +
     '<p class="muted">可用等级取决于所选模型。接口不支持时可切回服务默认。</p>' +
@@ -1195,7 +1195,7 @@ async function backupPanel() {
   try { config = await api('/backups'); }
   catch (error) {
     if (error.status !== 404) throw error;
-    return '<section class="panel"><h2>整库备份</h2><p>请重启档案库后台以使用备份功能。</p></section>';
+    return '<section class="panel"><h2>整库备份</h2><p>请重启莲怜档案后台以使用备份功能。</p></section>';
   }
   const last = config.last;
   return `<section class="panel"><h2>整库备份</h2><p class="muted">包含所有项目、版本历史、私密备注及原始媒体。备份包未加密。</p>
@@ -1237,7 +1237,7 @@ async function aiSettingsPanel() {
   const model = config => config.configured ? `已配置 · ${esc(config.model)}` : '尚未配置';
   return `<section class="panel"><h2>AI 接口</h2><p class="muted">文本和生图接口供本机项目共用。</p>
     <div class="settings-row"><div><h3>文本分析与提示词润色</h3><p class="muted">${model(text)}</p></div>${btn('配置文本接口', 'ai-settings')}</div>
-    <div class="settings-row"><div><h3>AI 生图</h3><p class="muted">${image ? model(image) : '当前后台缺少生图接口，请关闭旧档案库进程并重新启动。'}</p></div>
+    <div class="settings-row"><div><h3>AI 生图</h3><p class="muted">${image ? model(image) : '当前后台缺少生图接口，请关闭旧的莲怜档案进程并重新启动。'}</p></div>
       ${image ? btn('配置生图接口', 'image-settings') : ''}</div></section>`;
 }
 
@@ -1281,7 +1281,7 @@ async function settingsPage() {
   const releases = `<section class="panel"><h2>版本与更新</h2><p class="muted">${status.version ? `当前版本 v${esc(status.version)}` : "当前后台未提供版本号"}</p><a class="button" href="/changelog.html">查看更新日志</a></section>`;
   const [appearance, backup, aiPanel] = await Promise.all([appearancePanel(), backupPanel(), aiSettingsPanel()]);
   const globalSettings = `<section class="settings-group" aria-labelledby="settings-global-title">
-    <header class="settings-group-head"><h2 id="settings-global-title">应用设置</h2><p class="muted">适用于本机档案库。</p></header>
+    <header class="settings-group-head"><h2 id="settings-global-title">应用设置</h2><p class="muted">适用于本机的莲怜档案。</p></header>
     ${appearance}${aiPanel}${backup}${releases}</section>`;
   if (!p) return heading("设置") + `<div class="settings-modules">${globalSettings}</div>`;
   const customOptions = await api(`/projects/${seg(p.id)}/options`).catch(error => {
@@ -1289,7 +1289,7 @@ async function settingsPage() {
     throw error;
   });
   const optionsPanel = customOptions ? optionPanel(customOptions) :
-    '<section class="panel"><h2>项目自定义选项</h2><p>要添加关系类型、角色定位或剧情状态，请先关闭档案库服务窗口，再双击「启动档案库.cmd」并刷新此页。</p></section>';
+    '<section class="panel"><h2>项目自定义选项</h2><p>要添加关系类型、角色定位或剧情状态，请先关闭莲怜档案服务窗口，再双击「启动档案库.cmd」并刷新此页。</p></section>';
   return heading("设置") + `<div class="settings-modules">
     <section class="settings-group" aria-labelledby="settings-project-title">
       <header class="settings-group-head"><h2 id="settings-project-title">项目设置</h2><p class="muted">仅影响当前项目。</p></header>

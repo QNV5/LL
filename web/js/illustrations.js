@@ -11,7 +11,7 @@ const defaults = {
 function imageSettings(config) {
   modal('生图接口设置', select('format', '接口格式', formats, config.format) +
     field('base_url', '服务基础地址', config.base_url, 'url', 'required') +
-    field('model', '模型名称（WebUI 可用 auto）', config.model, 'text', 'required list="ai-model-options"') + modelPickerFields +
+    field('model', '模型名称（WebUI 可用 auto）', config.model, 'text', 'required') + modelPickerFields +
     field('api_key', '密钥（留空保留，本机可免密）', '', 'password', 'autocomplete="new-password"') +
     '<label><input type="checkbox" name="clear_key">清除已保存的生图密钥</label>', async form => {
       await api('/image-settings', 'PATCH', {...Object.fromEntries(form), clear_key: form.has('clear_key')});

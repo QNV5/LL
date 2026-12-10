@@ -47,7 +47,6 @@ h2 { font-weight: 650; }
 
 :is(input, select, textarea) { background-color: var(--panel); border-color: var(--apple-control-border); border-radius: var(--apple-control-radius); }
 :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
-select option { background: var(--panel); color: var(--ink); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .tile :focus-visible { outline-offset: -2px; }
 

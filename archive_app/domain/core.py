@@ -272,7 +272,12 @@ def _save(db, table, p, body, key=None, restore_snapshot=False):
 
 def _project_list(db, deleted=False):
     condition = 'IS NOT NULL' if deleted else 'IS NULL'
+    cover = """(SELECT '/api/projects/' || a.project_id || '/assets/' || a.id || '/content'
+                 FROM characters c JOIN assets a ON a.id=c.cover_asset_id AND a.project_id=c.project_id
+                 WHERE c.project_id=p.id AND c.deleted_at IS NULL AND a.deleted_at IS NULL
+                   AND a.mime LIKE 'image/%' ORDER BY c.name,c.id LIMIT 1)""" if _assets_exist(db) else 'NULL'
     return [_project_record(row) for row in db.execute(f"""SELECT p.*,
+        {cover} AS cover_url,
         (SELECT count(*) FROM characters c WHERE c.project_id=p.id AND c.deleted_at IS NULL) AS character_count,
         (SELECT count(*) FROM stories s WHERE s.project_id=p.id AND s.deleted_at IS NULL) AS story_count
         FROM projects p WHERE p.deleted_at {condition} ORDER BY p.updated_at DESC,p.id""")]

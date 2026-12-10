@@ -8,6 +8,7 @@
   --muted: #b8c6d3;
   --line: rgba(201, 224, 244, .22);
   --accent: #a8cee5;
+  --focus: #c2e7ff;
   --pale: rgba(132, 178, 211, .18);
   --red: #ffb9b9;
   /* 调整下面三个变量，可统一修改磨砂透明度、模糊半径和圆角。 */
@@ -55,7 +56,7 @@ button:hover, .button:hover { background: rgba(167, 207, 235, .24); border-color
 .primary:hover { background: rgba(138, 198, 236, .4); color: white; }
 button:disabled { opacity: .45; cursor: default; }
 button.danger { color: #ffc1c1; }
-:focus-visible { outline-color: #c2e7ff; outline-offset: 3px; }
+:focus-visible { outline-offset: 3px; }
 
 /* 桌面侧栏与窗口四周留出空隙，悬浮于背景上；长导航在侧栏内部滚动。 */
 @media (min-width: 761px) {
@@ -69,9 +70,9 @@ button.danger { color: #ffc1c1; }
 .current-project strong { color: #f3f8fc; }
 
 /* 表单、资料标签及预览区沿用深色配色，避免亮色底与白字混在一起。 */
-input, textarea, select { color: var(--ink); background: rgba(9, 21, 31, .72); border-color: var(--line); border-radius: 10px; }
+input, textarea, select { color: var(--ink); background-color: rgba(9, 21, 31, .72); border-color: var(--line); border-radius: 10px; }
 input::placeholder, textarea::placeholder { color: #a9b7c5; }
-select option { background: #1a2c3b; color: #edf3f8; }
+select option, select optgroup { background-color: #1a2c3b; }
 .chip, .hint, .readonly, .initial, .cover, .media-preview, .graph { background: rgba(30, 52, 68, .75); color: var(--ink); }
 .media-detail-stage, .profile-portrait { background: rgba(12, 24, 34, .6); }
 .project-card h2 a { color: #edf3f8; }

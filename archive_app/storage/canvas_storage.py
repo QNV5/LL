@@ -43,10 +43,10 @@ def canvas_resources(document):
             yield 'plugin-files:' + resource['owner'], resource['key']
 
 
-def export_project_canvases(db, project, bundle, output, limit):
+def export_project_canvases(db, project, bundle, output, limit, *, owner='project'):
     documents = [json.loads(row[0]) for row in db.execute(
-        "SELECT content FROM canvas_storage WHERE collection='projects' AND owner='project' AND project_id=? AND content IS NOT NULL",
-        (project,))]
+        "SELECT content FROM canvas_storage WHERE collection='projects' AND owner=? AND project_id=? AND content IS NOT NULL",
+        (owner, project))]
     resources = []
     for index, (collection, key) in enumerate(sorted({ref for document in documents for ref in canvas_resources(document)})):
         row = db.execute('SELECT rowid,mime,length(content) FROM canvas_storage WHERE collection=? AND key=? AND content IS NOT NULL', (collection,key)).fetchone()
@@ -86,7 +86,7 @@ def validate_package_canvases(manifest, allowed, bundle):
         raise Error(422, '画布原件引用不完整')
 
 
-def import_project_canvases(db, project, manifest, bundle):
+def import_project_canvases(db, project, manifest, bundle, *, owner='project'):
     for resource in manifest.get('canvas_resources', []):
         collection, key, path, mime = (resource[field] for field in ('collection', 'key', 'path', 'mime'))
         size = bundle.getinfo(path).file_size
@@ -106,9 +106,9 @@ def import_project_canvases(db, project, manifest, bundle):
                     raise Error(409, '画布原件与本机同编号文件冲突')
     for document in manifest.get('canvases', []):
         key = str(uuid4())
-        document = {**document, 'id':key, 'archiveOwner':{'kind':'project', 'id':project}}
-        db.execute("INSERT INTO canvas_storage(collection,key,owner,project_id,content) VALUES ('projects',?,'project',?,?)",
-                   (key,project,encode(document)))
+        document = {**document, 'id':key, 'archiveOwner':{'kind':owner, 'id':project}}
+        db.execute("INSERT INTO canvas_storage(collection,key,owner,project_id,content) VALUES ('projects',?,?,?,?)",
+                   (key,owner,project,encode(document)))
 
 
 def encode(value):
@@ -150,6 +150,16 @@ def dispatch(handler, db, method, parts, query):
     if key is None or method not in ('POST', 'DELETE'):
         raise Error(405, '请求方法无效')
     if method == 'DELETE':
+        if collection in ('projects', 'chats'):
+            db.execute('BEGIN IMMEDIATE')
+            document = key
+            if collection == 'chats':
+                chat = db.execute("SELECT project_id FROM canvas_storage WHERE collection='chats' AND key=?", (key,)).fetchone()
+                document = chat['project_id'] if chat else None
+            archived = db.execute("""SELECT 1 FROM canvas_storage c JOIN work_groups g ON g.id=c.project_id
+                WHERE c.collection='projects' AND c.key=? AND c.owner='group' AND g.archived=1""", (document,)).fetchone()
+            if archived:
+                raise Error(409, '请先取消归档，再修改项目组画布')
         db.execute("""INSERT INTO canvas_storage(collection,key) VALUES (?,?)
             ON CONFLICT(collection,key) DO UPDATE SET content=NULL,mime=NULL""", (collection,key))
         db.commit()
@@ -178,13 +188,25 @@ def dispatch(handler, db, method, parts, query):
             if owner == 'project':
                 present = db.execute('SELECT 1 FROM projects WHERE id=?', (project,)).fetchone()
             else:
-                present = db.execute('SELECT 1 FROM work_groups WHERE id=?', (project,)).fetchone()
+                db.execute('BEGIN IMMEDIATE')
+                present = db.execute('SELECT archived FROM work_groups WHERE id=? AND deleted_at IS NULL', (project,)).fetchone()
+                if not present:
+                    raise Error(404, '项目组画布暂不可编辑')
+                if present['archived']:
+                    raise Error(409, '请先取消归档，再修改项目组画布')
             if not present and query.get('migrate') != '1':
                 raise Error(404, '画布归属已不存在')
     elif collection == 'chats':
         if not isinstance(value, dict) or value.get('id') != key or not isinstance(value.get('projectId'), str):
             raise Error(422, '画布对话无效')
         project = value['projectId']
+        db.execute('BEGIN IMMEDIATE')
+        removed = db.execute("""SELECT 1 FROM canvas_storage c
+            LEFT JOIN work_groups g ON g.id=c.project_id
+            WHERE c.collection='projects' AND c.key=? AND c.owner='group'
+              AND (c.content IS NULL OR g.id IS NULL OR g.deleted_at IS NOT NULL OR g.archived=1)""", (project,)).fetchone()
+        if removed:
+            raise Error(404, '项目组画布暂不可编辑')
     values = collection, key, owner, project, raw, None
     if migrate:
         db.execute('INSERT OR IGNORE INTO canvas_storage VALUES (?,?,?,?,?,?)', values)
