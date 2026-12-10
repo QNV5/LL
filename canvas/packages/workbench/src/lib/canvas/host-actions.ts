@@ -1,4 +1,5 @@
 import type { CanvasNodeContext, CanvasClipboardFragment, Command, CanvasSnapshot, CommandContext, ImageAngleParams, ImageCropRect, ImageSplitParams, ImageUpscaleParams, Position } from "@infinite-canvas/plugin-sdk";
+import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { canvasBinding, canvasFor } from "@workbench/lib/plugins/runtime";
@@ -66,7 +67,7 @@ export const hostActions = new Proxy({} as { [K in keyof HostActionMap]: (input:
         catch (error) {
             console.error("[canvas] action", name, error);
             if (context.signal.aborted) throw context.signal.reason instanceof PluginError ? context.signal.reason : new PluginError("PLUGIN_INACTIVE", { cause: error });
-            throw error instanceof PluginError ? error : new PluginError("PLUGIN_OPERATION_FAILED", { cause: error });
+            throw error instanceof PluginError ? error : new PluginError(error instanceof StorageError ? "PLUGIN_STORAGE_FAILED" : "PLUGIN_OPERATION_FAILED", { cause: error });
         }
     },
 });

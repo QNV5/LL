@@ -1,4 +1,5 @@
 import { initializePlugins } from "../services/plugins/runtime";
+import { CanvasStorageStartupError, checkLocalCanvasStorage } from "../services/storage/archive-local";
 import { createBrowserStorage } from "../services/storage/browser";
 import { prepareBrowserStorage } from "../services/storage/browser-stores";
 import { initializeStorage } from "../services/storage/runtime";
@@ -11,10 +12,17 @@ import { loadWorkspaceConfig } from "../stores/use-workspace-config-store";
 import { initializeStorageInspection } from "../services/storage-inspection/runtime";
 import { createBrowserStorageInspection } from "../services/storage-inspection/browser";
 
+export { CanvasStorageStartupError };
+
 export async function startBrowser() {
     await prepareBrowserStorage();
     const storage = createBrowserStorage();
-    await storage.migrate();
+    await checkLocalCanvasStorage();
+    try {
+        await storage.migrate();
+    } catch (error) {
+        throw new CanvasStorageStartupError("旧画布迁移未完成，原浏览器的数据仍可用于重试。请检查本地服务和数据目录权限后重试。", error);
+    }
     initializeStorage(storage);
     initializeStorageInspection(createBrowserStorageInspection());
     initializeWorkspaceConfig(createBrowserWorkspaceConfig());

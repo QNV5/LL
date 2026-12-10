@@ -3,6 +3,23 @@ import { StorageError } from "@infinite-canvas/shared/storage-data";
 
 const root = "/api/canvas-storage";
 
+export class CanvasStorageStartupError extends Error {
+    constructor(message: string, cause?: unknown) { super(message, { cause }); }
+}
+
+export async function checkLocalCanvasStorage() {
+    let response: Response;
+    try {
+        response = await fetch(`${root}/migration`, { cache: "no-store" });
+    } catch (error) {
+        throw new CanvasStorageStartupError("无法连接本地档案服务，请启动服务后重试。", error);
+    }
+    if (response.status === 404 || response.status === 405 || response.headers.get("Content-Type")?.includes("text/html")) {
+        throw new CanvasStorageStartupError("当前服务缺少画布存储接口。请退出旧进程，从覆盖更新后的目录重新启动，再刷新页面。");
+    }
+    if (!response.ok) throw new CanvasStorageStartupError("画布存储暂时不可用，请检查本地服务日志和数据目录权限。");
+}
+
 async function request(path: string, init?: RequestInit) {
     const response = await fetch(path, init);
     if (!response.ok) throw new StorageError("STORAGE_UNAVAILABLE");

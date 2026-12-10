@@ -2,6 +2,7 @@ import type { CanvasChangeSource, CanvasSession, Command, CommandContext, Plugin
 import { commands } from "@infinite-canvas/plugin-sdk/builtin";
 import { assertBinding, type RegisteredContribution, type ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import type { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
+import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { builtinPlugin, pluginRegistry } from "./registry";
 import { canvasFor } from "./runtime";
@@ -63,6 +64,6 @@ export async function executeCommand<I, O>(command: Command<I, O>, input: I, opt
         console.error("[plugins] command", prepared?.entry.pluginId, command.id, error);
         const signal = prepared?.context.signal ?? options.signal ?? options.scope.signal;
         if (signal.aborted) throw signal.reason instanceof PluginError ? signal.reason : new PluginError("PLUGIN_INACTIVE", { cause: error });
-        throw error instanceof PluginError ? error : new PluginError("PLUGIN_OPERATION_FAILED", { cause: error });
+        throw error instanceof PluginError ? error : new PluginError(error instanceof StorageError ? "PLUGIN_STORAGE_FAILED" : "PLUGIN_OPERATION_FAILED", { cause: error });
     }
 }
