@@ -178,6 +178,8 @@ main {
   max-width: 72rem;
   margin-inline: auto;
 }
+.shell.program-settings-shell { grid-template-columns: minmax(0, 1fr); }
+.program-settings-shell > #side { display: none; }
 .page-head {
   display: flex;
   align-items: flex-end;
@@ -764,7 +766,6 @@ iframe.workspace-canvas[hidden] { display: none; }
 .older-group-report { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .group-shell[hidden] { display: none; }
 .group-trash-entry { margin-bottom: 16px; }
-.group-settings-actions { grid-column: 1 / -1; }
 .group-settings-members { margin: 0 0 16px; padding: 0; list-style: none; }
 .group-settings-members[hidden] { display: none; }
 .group-main .settings-group .field :is(input, textarea) { width: 100%; }
@@ -1038,12 +1039,22 @@ relationship-canvas details .actions { margin-top: 8px; }
   #appearance .appearance-mode { grid-column: 1 / -1; }
 }
 .group-main #group-graph > :is(label, .searchable-field) { max-width: 100%; }
+.group-graph-layout {
+  display: grid;
+  gap: 16px;
+}
+.group-graph-layout > .panel { min-width: 0; }
 .cross-work-analysis-form, .cross-work-review {
   display: grid;
   gap: 12px;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   align-items: end;
 }
+.cross-work-analysis-form {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+.cross-work-analysis-form .graph-analysis-mode { grid-column: 1 / -1; }
+.cross-work-analysis-form select { width: 100%; }
 .cross-work-analysis-form .field, .cross-work-review .field { margin: 0; min-width: 0; }
 .cross-work-analysis-form > button, .cross-work-review > .actions, .cross-work-description { grid-column: 1 / -1; }
 .cross-work-analysis-form > button { justify-self: start; }
@@ -1072,6 +1083,8 @@ relationship-canvas details .actions { margin-top: 8px; }
 .settings-group-head p, .settings-row p, .settings-group .panel > p:last-child { margin-bottom: 0; }
 .settings-group .panel { min-width: 0; overflow-wrap: anywhere; }
 .settings-group .panel > h2 { font-size: 1.125rem; }
+.acknowledgment-links { margin: 0; padding: 0; list-style: none; }
+.acknowledgment-links a { display: inline-block; }
 .settings-group :is(button, a.button, select) { min-height: 44px; }
 .settings-details, .settings-row { line-height: 1.5; }
 .settings-details {
@@ -1198,6 +1211,9 @@ relationship-canvas details .actions { margin-top: 8px; }
 .group-card h2 a::after { content: ""; position: absolute; inset: 0; }
 .group-card .actions > * { position: relative; }
 .project-editor { width: min(620px, calc(100% - 28px)); max-height: 90dvh; padding: 24px; border: 1px solid var(--line); border-radius: 12px; overflow: auto; }
+#group-members-editor { width: min(820px, calc(100% - 28px)); }
+#group-members-editor .source-transfer-list { gap: 0; overflow-wrap: anywhere; }
+.group-members-empty { padding: 12px; }
 .current-project { display: grid; gap: 10px; min-width: 0; margin-bottom: 16px; }
 .current-project strong { overflow-wrap: anywhere; }
 .current-project .button { text-align: center; }

@@ -109,7 +109,7 @@ def settings():
 def credentials():
     result, key = _effective(_load())
     if not result['configured']:
-        raise ValueError('请在项目设置中配置 AI 接口和密钥')
+        raise ValueError('请在程序设置中配置 AI 接口和密钥')
     suffix = {'responses':'/responses', 'chat':'/chat/completions'}.get(result['format'], '')
     return result['base_url'] + suffix, result['model'], key
 

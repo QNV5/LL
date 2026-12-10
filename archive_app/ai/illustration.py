@@ -36,7 +36,7 @@ def render(prompt, refs, options=None, expected_model=None):
     try:
         base, model, key = ai_config.credentials()
     except ValueError as exc:
-        raise Error(409, '请先在项目设置中配置生图接口') from exc
+        raise Error(409, '请先在程序设置中配置生图接口') from exc
     if expected_model is not None and expected_model != model:
         raise Error(409, '生图模型配置已变更，请刷新画布')
     options = options or {}

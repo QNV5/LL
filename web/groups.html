@@ -47,6 +47,29 @@
     <label class="field">项目组简介<textarea name="description" rows="5" maxlength="200000"></textarea></label>
     <fieldset id="group-members"><legend>至少选择两部作品</legend><div id="projects"></div></fieldset>
     <p id="group-error" class="form-error" role="alert"></p>
-    <div class="actions"><button type="button" id="cancel-group">取消</button><button class="primary" type="submit">创建项目组</button></div>
+    <div class="actions"><button type="button" id="cancel-group">关闭</button><button class="primary" type="submit">创建项目组</button></div>
+  </form>
+</dialog>
+<dialog class="project-editor" id="group-members-editor" aria-labelledby="group-members-title">
+  <form>
+    <h2 id="group-members-title">编辑成员作品</h2>
+    <label class="field">搜索可选作品<input type="search" name="query" placeholder="搜索作品名称"></label>
+    <div class="source-transfer">
+      <section class="source-transfer-pane" aria-labelledby="available-members-title">
+        <h3 id="available-members-title">可选作品</h3>
+        <ul class="source-transfer-list" data-members="available"></ul>
+      </section>
+      <div class="source-transfer-actions">
+        <button type="button" data-move="add" disabled>加入成员</button>
+        <button type="button" data-move="remove" aria-describedby="group-members-minimum" disabled>移回可选</button>
+      </div>
+      <section class="source-transfer-pane" aria-labelledby="selected-members-title">
+        <h3 id="selected-members-title">已选成员</h3>
+        <ul class="source-transfer-list" data-members="selected"></ul>
+      </section>
+    </div>
+    <p id="group-members-minimum" class="muted">至少保留两部成员作品。</p>
+    <p class="form-error" role="alert"></p>
+    <div class="actions"><button type="button" data-close-members>关闭</button><button class="primary" type="submit">保存</button></div>
   </form>
 </dialog></body></html>

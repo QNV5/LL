@@ -78,7 +78,7 @@ const navs = {
   suggestions: ["✧", "分析"],
   search: ["⌕", "检索"],
   trash: ["▢", "回收站"],
-  settings: ["⚙", "项目设置"],
+  settings: ["⚙", "设置"],
 };
 const profileFields = {
   name: "姓名",
@@ -300,13 +300,23 @@ document.addEventListener("click", async (e) => {
 window.addEventListener("hashchange", () => refresh());
 export async function refresh() {
   const request = ++state.token;
+  const m = $("#archive-view");
+  const programSettings = location.hash === "#/program-settings" || location.hash === "#/settings";
+  m.closest(".shell").classList.toggle("program-settings-shell", programSettings);
   try {
+    if (programSettings) {
+      state.project = null;
+      showCanvasFrame(m, $("#canvas-workspace"), "project");
+      const content = await programSettingsPage();
+      if (request !== state.token) return;
+      m.innerHTML = content;
+      return;
+    }
     const projects = await api("/projects");
     if (request !== state.token) return;
     state.projects = projects;
     route();
     sidebar();
-    const m = $("#archive-view");
     const p = state.project;
     const canvasOwner = state.area === "canvas" ? p?.id : undefined;
     showCanvasFrame(m, $("#canvas-workspace"), "project", canvasOwner);
@@ -1098,7 +1108,7 @@ async function projectForm(isNew) {
       field("description", "项目简介", p.description, "textarea") +
       select("ai_mode", "角色与剧情的关系分析", modes, p.ai_mode || "offline") +
       '<p class="muted">选择 AI 接口分析后，本项目参与分析的角色资料与剧情原文将发送至配置的服务。' +
-      (!status.openai_configured ? "在项目设置中配置 AI 接口后即可选择此模式。" : "") +
+      (!status.openai_configured ? "在程序设置中配置 AI 接口后即可选择此模式。" : "") +
       "</p>",
     async (f) => {
       const saved = await api(
@@ -1275,15 +1285,44 @@ document.addEventListener('submit', async event => {
   }
 });
 
+const projectAcknowledgments = `<section class="panel" aria-labelledby="project-acknowledgments-title">
+  <h2 id="project-acknowledgments-title">项目鸣谢</h2>
+  <h3>开源鸣谢</h3>
+  <ul class="chips acknowledgment-links">
+    <li><a class="chip" href="https://github.com/basketikun/infinite-canvas" target="_blank" rel="noopener noreferrer">Infinite Canvas</a></li>
+    <li><a class="chip" href="https://www.python.org/" target="_blank" rel="noopener noreferrer">Python</a></li>
+    <li><a class="chip" href="https://sqlite.org/" target="_blank" rel="noopener noreferrer">SQLite</a></li>
+    <li><a class="chip" href="https://github.com/markdown-it/markdown-it" target="_blank" rel="noopener noreferrer">markdown-it</a></li>
+    <li><a class="chip" href="https://react.dev/" target="_blank" rel="noopener noreferrer">React</a></li>
+    <li><a class="chip" href="https://vite.dev/" target="_blank" rel="noopener noreferrer">Vite</a></li>
+    <li><a class="chip" href="https://tailwindcss.com/" target="_blank" rel="noopener noreferrer">Tailwind CSS</a></li>
+    <li><a class="chip" href="https://github.com/shadcn-ui/ui" target="_blank" rel="noopener noreferrer">shadcn/ui</a></li>
+    <li><a class="chip" href="https://github.com/codemirror/dev" target="_blank" rel="noopener noreferrer">CodeMirror</a></li>
+    <li><a class="chip" href="https://marked.js.org/" target="_blank" rel="noopener noreferrer">Marked</a></li>
+    <li><a class="chip" href="https://github.com/pmndrs/zustand" target="_blank" rel="noopener noreferrer">Zustand</a></li>
+    <li><a class="chip" href="https://ai-sdk.dev/" target="_blank" rel="noopener noreferrer">AI SDK</a></li>
+    <li><a class="chip" href="https://lucide.dev/" target="_blank" rel="noopener noreferrer">Lucide</a></li>
+    <li><a class="chip" href="https://github.com/lobehub/lobe-icons" target="_blank" rel="noopener noreferrer">Lobe Icons</a></li>
+  </ul>
+  <h3>打赏鸣谢</h3>
+  <p class="muted">感谢每一位愿意支持莲怜档案的朋友。</p>
+</section>`;
+
+async function programSettingsPage() {
+  const [status, appearance, backup, aiPanel] = await Promise.all([
+    api("/status"), appearancePanel(), backupPanel(), aiSettingsPanel(),
+  ]);
+  const releases = `<section class="panel"><h2>版本与更新</h2><p class="muted">${status.version ? `当前版本 v${esc(status.version)}` : "当前后台未提供版本号"}</p><a class="button" href="/changelog.html">查看更新日志</a></section>`;
+  return `<div class="page-head"><h1>程序设置</h1></div>
+    <div class="settings-modules">
+      <div class="settings-group">${appearance}${aiPanel}</div>
+      <div class="settings-group">${backup}${releases}${projectAcknowledgments}</div>
+    </div>`;
+}
+
 async function settingsPage() {
   const p = state.project;
-  const status = await api("/status");
-  const releases = `<section class="panel"><h2>版本与更新</h2><p class="muted">${status.version ? `当前版本 v${esc(status.version)}` : "当前后台未提供版本号"}</p><a class="button" href="/changelog.html">查看更新日志</a></section>`;
-  const [appearance, backup, aiPanel] = await Promise.all([appearancePanel(), backupPanel(), aiSettingsPanel()]);
-  const globalSettings = `<section class="settings-group" aria-labelledby="settings-global-title">
-    <header class="settings-group-head"><h2 id="settings-global-title">应用设置</h2><p class="muted">适用于本机的莲怜档案。</p></header>
-    ${appearance}${aiPanel}${backup}${releases}</section>`;
-  if (!p) return heading("设置") + `<div class="settings-modules">${globalSettings}</div>`;
+  if (!p) return heading("设置") + empty("尚无项目", "请选择或创建项目后再修改设置。");
   const customOptions = await api(`/projects/${seg(p.id)}/options`).catch(error => {
     if (error.status === 404 && error.message === '接口不存在') return null;
     throw error;
@@ -1291,8 +1330,7 @@ async function settingsPage() {
   const optionsPanel = customOptions ? optionPanel(customOptions) :
     '<section class="panel"><h2>项目自定义选项</h2><p>要添加关系类型、角色定位或剧情状态，请先关闭莲怜档案服务窗口，再双击「启动档案库.cmd」并刷新此页。</p></section>';
   return heading("设置") + `<div class="settings-modules">
-    <section class="settings-group" aria-labelledby="settings-project-title">
-      <header class="settings-group-head"><h2 id="settings-project-title">项目设置</h2><p class="muted">仅影响当前项目。</p></header>
+    <div class="settings-group">
       <section class="panel"><h2>项目概览</h2>
         <dl class="settings-details"><dt>项目名称</dt><dd>${esc(p.name)}</dd><dt>项目类型</dt><dd>${esc(p.type)}</dd>
           <dt>项目状态</dt><dd>${p.archived ? "已归档" : "可编辑"}</dd></dl>
@@ -1302,10 +1340,12 @@ async function settingsPage() {
         <dl class="settings-details"><dt>关系分析</dt><dd>${esc(labels.ai[p.ai_mode])}</dd>
           <dt>剧情差异总结</dt><dd>${p.diff_ai_enabled ? '已开启' : '已关闭'}</dd></dl>
         ${editAllowed() ? `<div class="actions">${btn('选择项目分析模式', 'edit-project')}${btn(p.diff_ai_enabled ? '关闭 AI 差异总结' : '开启 AI 差异总结', 'toggle-diff-ai')}</div>` : ''}</section>
+    </div>
+    <div class="settings-group">
       ${optionsPanel}
       <section class="panel"><h2>项目管理</h2><div class="actions"><a class="button" href="/exchange.html">资料包导入导出</a>${btn(p.archived ? "取消归档" : "归档项目", "archive-project")}</div>
         <div class="settings-row settings-delete"><div><h3>删除项目</h3><p class="muted">将项目及其资料移至项目回收站。</p></div>${btn("删除项目", "delete-project", "", "danger")}</div></section>
-    </section>${globalSettings}</div>`;
+    </div></div>`;
 }
 const views = {
   characters: characterPage,

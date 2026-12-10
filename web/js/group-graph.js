@@ -14,17 +14,17 @@ function choices(items, current) {
 export function mountCrossWorkAnalysis(container, works, sources, data, api, refreshGraph) {
   const characters = sources.filter(source => source.kind === 'characters');
   if (new Set(characters.map(character => character.project_id)).size < 2) {
-    container.innerHTML = '<h2>跨作品图谱分析</h2><p class="muted">至少需要两部作品各有一位角色。</p>';
+    container.innerHTML = '<h2>图谱分析</h2><p class="muted">至少需要两部作品各有一位角色。</p>';
     return;
   }
   const storyRows = sources.filter(source => source.kind === 'stories');
   const names = items => Object.fromEntries(items.map(item => [item.id, works[item.project_id] + ' · ' + item.name]));
   const people = names(characters);
-  container.innerHTML = `<h2>跨作品图谱分析</h2>
+  container.innerHTML = `<h2>图谱分析</h2>
     <form class="cross-work-analysis-form">
       <label class="field">角色<select name="characters" multiple>${choices(people)}</select></label>
       ${storyRows.length ? `<label class="field">剧情（可选）<select name="stories" multiple>${choices(names(storyRows))}</select></label>` : ''}
-      <label class="field">分析方式<select name="mode">
+      <label class="field graph-analysis-mode">分析方式<select name="mode">
         <option value="offline">离线规则</option><option value="cloud">已配置的 AI 接口</option>
       </select></label>
       <button type="submit" class="primary">开始分析</button>

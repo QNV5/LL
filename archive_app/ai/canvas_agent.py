@@ -22,7 +22,7 @@ def dispatch(handler, method):
         try:
             url, model, key = ai_config.credentials()
         except ValueError as exc:
-            raise Error(409, '请先在档案项目设置中配置文本接口') from exc
+            raise Error(409, '请先在程序设置中配置文本接口') from exc
 
     body = json.loads(handler.rfile.read(handler.length(32 * 1024 * 1024)))
     if not isinstance(body, dict) or body.get('model') != model or handler.headers.get('X-Archive-Agent-Format') != settings['format']:

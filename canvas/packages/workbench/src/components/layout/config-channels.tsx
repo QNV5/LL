@@ -92,7 +92,7 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
                     <h2 className="font-semibold">{selectedChannel.name}</h2>
                     <p className="break-all">{selectedChannel.baseUrl}</p>
                     <p>模型：{selectedChannel.groups[0]?.models[0]?.name}</p>
-                    <p className="text-muted-foreground">在档案库的项目设置中修改 AI 配置。</p>
+                    <p className="text-muted-foreground">在档案库的程序设置中修改 AI 配置。</p>
                 </div> : <>
                 {selectedChannel ? <div className="settings-network generation-workspace-controls shrink-0 border-b border-(--channel-line) p-4">
                     <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">

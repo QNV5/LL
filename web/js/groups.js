@@ -295,9 +295,84 @@ function memberSelect(works = {}) {
   </select></label>`;
 }
 
+function closeOnBackdrop(dialog) {
+  let startedOutside = false;
+  function outside(event) {
+    const rect = dialog.getBoundingClientRect();
+    return event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right ||
+      event.clientY < rect.top || event.clientY > rect.bottom);
+  }
+  dialog.onpointerdown = event => { startedOutside = outside(event); };
+  dialog.onclick = event => {
+    if (startedOutside && outside(event)) dialog.close();
+    startedOutside = false;
+  };
+}
+
+function openMembersEditor(works, base, onSaved) {
+  const dialog = $('#group-members-editor');
+  const form = dialog.querySelector('form');
+  if (form.querySelector('[type="submit"]').disabled) return;
+  const available = form.querySelector('[data-members="available"]');
+  const selected = form.querySelector('[data-members="selected"]');
+  const add = form.querySelector('[data-move="add"]');
+  const remove = form.querySelector('[data-move="remove"]');
+  const search = form.elements.query;
+  const error = form.querySelector('[role="alert"]');
+  const names = new Map(projects.map(project => [project.id, project.name]));
+  for (const [id, name] of Object.entries(works)) names.set(id, name);
+  const draft = new Set(Object.keys(works));
+
+  function renderList(list, items, emptyText) {
+    list.innerHTML = items.map(([id, name]) => `<li><label>
+      <input type="checkbox" value="${esc(id)}"><span>${esc(name)}</span>
+    </label></li>`).join('') || `<li class="group-members-empty muted">${emptyText}</li>`;
+  }
+  function draw() {
+    const term = search.value.trim().toLocaleLowerCase();
+    const all = Array.from(names);
+    renderList(available, all.filter(([id, name]) => !draft.has(id) && name.toLocaleLowerCase().includes(term)),
+      '没有可选作品');
+    renderList(selected, all.filter(([id]) => draft.has(id)), '尚未选择成员作品');
+    add.disabled = remove.disabled = true;
+  }
+  function move(list, adding) {
+    for (const input of list.querySelectorAll('input:checked')) {
+      if (adding) draft.add(input.value);
+      else draft.delete(input.value);
+    }
+    draw();
+    (list.querySelector('input') || search).focus();
+  }
+  search.value = '';
+  error.textContent = '';
+  search.oninput = draw;
+  search.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
+  };
+  available.onchange = () => { add.disabled = !available.querySelector('input:checked'); };
+  selected.onchange = () => {
+    const checked = selected.querySelectorAll('input:checked').length;
+    remove.disabled = !checked || draft.size - checked < 2;
+  };
+  add.onclick = () => move(available, true);
+  remove.onclick = () => move(selected, false);
+  form.querySelector('[data-close-members]').onclick = () => dialog.close();
+  bind(form, async () => {
+    error.textContent = '';
+    if (draft.size < 2) throw new Error('请选择至少两部作品');
+    const ids = Array.from(draft);
+    await api(base, {projects: ids}, 'PATCH');
+    dialog.close();
+    onSaved(Object.fromEntries(ids.map(id => [id, names.get(id)])));
+  }, text => { error.textContent = text; });
+  draw();
+  dialog.showModal();
+}
+
 function showSettings(out, works, base) {
   const archived = currentGroup.archived;
-  out.innerHTML = `<form class="settings-modules" id="group-settings-form">
+  out.innerHTML = `<div class="settings-modules" id="group-settings">
     <section class="settings-group" aria-labelledby="group-settings-heading">
       <header class="settings-group-head"><h2 id="group-settings-heading">项目组设置</h2></header>
       <section class="panel"><h2>项目组概览</h2>
@@ -311,10 +386,10 @@ function showSettings(out, works, base) {
     </section>
     <section class="settings-group" aria-labelledby="group-management-heading">
       <header class="settings-group-head"><h2 id="group-management-heading">项目组管理</h2></header>
-      <section class="panel"><h2>成员作品</h2><p class="muted">至少选择两部作品。</p>
+      <section class="panel"><h2>成员作品</h2>
         <ul class="chips group-settings-members" aria-label="已选成员作品"></ul>
         <p class="muted group-settings-members-empty" hidden>尚未选择成员作品。</p>
-        ${memberSelect(works)}
+        ${archived ? '' : '<button type="button" class="primary" data-edit-members>编辑成员作品</button>'}
       </section>
       <section class="panel"><h2>管理</h2>
         ${archived ? '<p class="readonly">项目组已归档。取消归档后可继续编辑。</p>' : ''}
@@ -328,17 +403,12 @@ function showSettings(out, works, base) {
         </div>
       </section>
     </section>
-    <div class="actions group-settings-actions"><button class="primary" type="submit">保存设置</button><span id="group-settings-error" class="form-error" role="alert"></span></div>
-  </form>`;
-  const form = out.querySelector('form');
-  const select = form.elements.project;
-  if (archived) {
-    for (const field of form.querySelectorAll('input, textarea, select, button[type="submit"]')) field.disabled = true;
-  }
-  const members = form.querySelector('.group-settings-members');
-  const empty = form.querySelector('.group-settings-members-empty');
+  </div>`;
+  const settings = out.querySelector('#group-settings');
+  const members = settings.querySelector('.group-settings-members');
+  const empty = settings.querySelector('.group-settings-members-empty');
   function showSelectedMembers() {
-    const names = select ? Array.from(select.selectedOptions, option => option.label) : Object.values(works);
+    const names = Object.values(works);
     members.replaceChildren(...names.map(name => {
       const item = document.createElement('li');
       item.className = 'chip';
@@ -348,12 +418,15 @@ function showSettings(out, works, base) {
     members.hidden = !names.length;
     empty.hidden = Boolean(names.length);
   }
-  if (select) {
-    makeSearchable(select);
-    select.addEventListener('change', showSelectedMembers);
-  }
   showSelectedMembers();
-  const remove = form.querySelector('[data-delete-group]');
+  const editMembers = settings.querySelector('[data-edit-members]');
+  if (editMembers) editMembers.onclick = () => openMembersEditor(works, base, saved => {
+    works = saved;
+    if (!settings.isConnected) return;
+    showSelectedMembers();
+    message('成员作品已保存。');
+  });
+  const remove = settings.querySelector('[data-delete-group]');
   remove.onclick = async () => {
     if (!confirm(`将「${currentGroup.name}」移至项目组回收站？`)) return;
     remove.disabled = true;
@@ -365,30 +438,19 @@ function showSettings(out, works, base) {
       remove.disabled = false;
     }
   };
-  const archive = form.querySelector('[data-archive-group]');
+  const archive = settings.querySelector('[data-archive-group]');
   archive.onclick = async () => {
     if (!archived && !confirm(`归档「${currentGroup.name}」？`)) return;
     archive.disabled = true;
     try {
       Object.assign(currentGroup, await api(base + (archived ? '/unarchive' : '/archive'), {}));
-      if (form.isConnected) await show();
+      if (settings.isConnected) await show();
     } catch (error) {
       message(error.message);
     } finally {
       archive.disabled = false;
     }
   };
-  const error = form.querySelector('#group-settings-error');
-  bind(form, async fields => {
-    error.textContent = '';
-    message('');
-    const selected = fields.getAll('project');
-    if (selected.length < 2) throw new Error('请选择至少两部作品');
-    const saved = await api(base, {projects: selected}, 'PATCH');
-    Object.assign(currentGroup, saved);
-    updateGroupHeading(groupView());
-    if (form.isConnected) message('项目组设置已保存。');
-  }, text => { error.textContent = text; });
 }
 
 function showOverview(out, works, save) {
@@ -609,7 +671,10 @@ async function show() {
       showAppearances(out, works, sources, appearances, save, refs => api(base + '/analyze-appearance', refs));
       break;
     case 'graph': {
-      out.innerHTML = '<section class="panel"><div id="group-graph">正在读取成员作品的关系…</div></section><section class="panel" id="cross-work-analysis"></section>';
+      out.innerHTML = `<div class="group-graph-layout">
+        <section class="panel" id="cross-work-analysis" hidden></section>
+        <section class="panel"><div id="group-graph">正在读取成员作品的关系…</div></section>
+      </div>`;
       const graph = out.querySelector('#group-graph');
       const analysis = out.querySelector('#cross-work-analysis');
       const groupAPI = (suffix = '', body) => api(base + '/relationships' + suffix, body);
@@ -621,8 +686,10 @@ async function show() {
           const chars = sources.filter(source => source.kind === 'characters');
           const memberEdges = lists.flat();
           const updateGraph = mountGroupGraph(graph, works, chars, appearances, [...memberEdges, ...data.edges]);
-          if (currentGroup.archived) analysis.hidden = true;
-          else mountCrossWorkAnalysis(analysis, works, sources, data, groupAPI, edges => updateGraph([...memberEdges, ...edges]));
+          if (!currentGroup.archived) {
+            mountCrossWorkAnalysis(analysis, works, sources, data, groupAPI, edges => updateGraph([...memberEdges, ...edges]));
+            analysis.hidden = false;
+          }
         }
       } catch (error) {
         if (ticket === request) {
@@ -644,6 +711,8 @@ async function start() {
   const id = groupId();
   const group = groups.find(item => item.id === id);
   const editor = $('#group-editor'), form = $('#create'), error = $('#group-error');
+  closeOnBackdrop(editor);
+  closeOnBackdrop($('#group-members-editor'));
   let editing, editOverview;
 
   function openEditor(item, overview = false) {

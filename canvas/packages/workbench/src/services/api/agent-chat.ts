@@ -111,7 +111,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
     const toolItemIds = new Map<string, string>();
     let assistantId = "";
     let compacted = false;
-    let failureMessage = "请先在档案项目设置中配置文本接口，再发送消息。";
+    let failureMessage = "请先在程序设置中配置文本接口，再发送消息。";
     agent.setAgentState({ runningThreadId: threadId, controller, liveItems: items, activeTab: "chat" });
     const updateItem = (id: string, patch: Partial<AgentChatItem>) => {
         items = items.map((item) => item.id === id ? { ...item, ...patch } : item);
@@ -122,7 +122,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
         signal.throwIfAborted();
         const config = useConfigStore.getState().config;
         if (!model.configured) throw new Error("ARCHIVE_AGENT_UNCONFIGURED");
-        failureMessage = "本次回复未完成，请在档案项目设置中检查文本接口后重试。";
+        failureMessage = "本次回复未完成，请在程序设置中检查文本接口后重试。";
         const result = await runArchiveAgent(model, {
             tools: await createCanvasTools(projectId, signal),
             messages: [{ role: "system", content: `${instructions}\n当前项目：${projectId}\n${config.systemPrompt}` }, ...contextMessages],
