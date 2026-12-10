@@ -14,6 +14,7 @@ import { createBrowserStorageInspection } from "../services/storage-inspection/b
 export async function startBrowser() {
     await prepareBrowserStorage();
     const storage = createBrowserStorage();
+    await storage.migrate();
     initializeStorage(storage);
     initializeStorageInspection(createBrowserStorageInspection());
     initializeWorkspaceConfig(createBrowserWorkspaceConfig());

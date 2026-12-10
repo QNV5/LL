@@ -1,4 +1,4 @@
-import type { StorageAdapter } from "@infinite-canvas/shared/storage";
+import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { nextRecordUpdatedAt, serializeCanvasDocument, StorageError } from "@infinite-canvas/shared/storage-data";
 import type { ArchivePreferences } from "@infinite-canvas/shared/work-archive";
 
@@ -7,7 +7,7 @@ export async function saveArchivePreferences(preferences: LocalForage, id: strin
 }
 
 /** 先写入原件，再写入画布、作品与聊天记录；已存在的目标直接跳过。 */
-export function installBrowserArchive(stores: { projects: LocalForage; works: LocalForage; chats: LocalForage; preferences: LocalForage; images: LocalForage; media: LocalForage; pluginFiles: (owner: string) => LocalForage }): StorageAdapter["installArchive"] {
+export function installBrowserArchive(stores: { projects: StorageCollection; works: LocalForage; chats: StorageCollection; preferences: LocalForage; images: StorageCollection; media: StorageCollection; pluginFiles: (owner: string) => StorageCollection }): StorageAdapter["installArchive"] {
     return async ({ target, files }, preferences) => {
         const document = target.kind === "canvas" ? serializeCanvasDocument(target.document) : undefined;
         const deleted = document && (await stores.preferences.getItem<{ id: string }[]>("deletedProjects"))?.some((item) => item.id === document.id);

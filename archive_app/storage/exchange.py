@@ -9,7 +9,7 @@ import zipfile
 from contextlib import contextmanager
 
 from archive_app.domain import core
-from archive_app.storage import media
+from archive_app.storage import canvas_storage, media
 from archive_app.domain import timeline
 from archive_app.domain import relations
 from archive_app.common import Error
@@ -53,6 +53,9 @@ def export_project(db, project_id):
             available = {a['id'] for a in manifest['assets']}
             for character in manifest['characters']:
                 if character.get('cover_asset_id') not in available: character['cover_asset_id'] = ''
+            canvases, resources = canvas_storage.export_project_canvases(db, project_id, bundle, output, MAX_PACKAGE)
+            if canvases:
+                manifest.update(canvases=canvases, canvas_resources=resources)
             raw=json.dumps(manifest,ensure_ascii=False).encode('utf-8')
             if len(raw)>16*media.MIB: raise Error(413,'清单过大，请使用完整数据库备份')
             bundle.writestr('manifest.json',raw)
@@ -94,6 +97,7 @@ def _read_manifest(bundle):
         if len(key)!=64 or any(i not in '0123456789abcdef' for i in key) or member not in bundle.namelist(): raise Error(422,'媒体引用无效')
         if bundle.getinfo(member).file_size!=r['size']: raise Error(422,'媒体大小不匹配')
         allowed.add(member)
+    canvas_storage.validate_package_canvases(m, allowed, bundle)
     if allowed!=set(bundle.namelist()): raise Error(422,'数据包含未声明的文件')
     for row in [*m['stories'],*m['assets']]:
         if not set(row.get('character_ids',[])).issubset(ids): raise Error(422,'绑定角色缺失')
@@ -147,6 +151,7 @@ def receive(db, stream, size, commit):
                 for row in m['relations']:
                     data={**row,'source_id':ids[row['source_id']],'target_id':ids[row['target_id']]}
                     relations.handle(db,'POST',['projects',p,'relationships'],data)
+                canvas_storage.import_project_canvases(db, p, m, bundle)
                 return project
-    except (KeyError,TypeError,ValueError,zipfile.BadZipFile,NotImplementedError,RuntimeError) as exc:
+    except (AttributeError,KeyError,TypeError,ValueError,zipfile.BadZipFile,NotImplementedError,RuntimeError) as exc:
         raise Error(422,'数据包无效或损坏') from exc

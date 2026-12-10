@@ -26,7 +26,7 @@ from archive_app.domain import timeline
 from archive_app.storage import backups
 from archive_app.ai import illustration
 from archive_app.ai import ai_config
-from archive_app.storage import exchange
+from archive_app.storage import canvas_storage, exchange
 from archive_app.storage import media
 from archive_app.domain import relations
 from archive_app.ai import story_diff_summary
@@ -81,6 +81,7 @@ def initialize(path):
         relations.init(db)
         work_groups.init(db)
         story_locations.init(db)
+        canvas_storage.init(db)
 
 
 class ArchiveServer(ThreadingHTTPServer):
@@ -170,6 +171,9 @@ class Handler(BaseHTTPRequestHandler):
         parts=[unquote(i) for i in url.path[5:].strip('/').split('/')]
         query=dict(parse_qsl(url.query,keep_blank_values=True,max_num_fields=60))
         method='GET' if self.command=='HEAD' else self.command
+        if parts[0] == 'canvas-storage':
+            with closing(connect(self.server.db_path)) as db, db:
+                return canvas_storage.dispatch(self, db, method, parts, query)
         if parts == ['canvas-agent']:
             return canvas_agent.dispatch(self, method)
         if parts == ['updates']:

@@ -117,7 +117,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
             {!embedded && !canvas && <header className="flex h-16 shrink-0 items-center gap-2 border-b border-border bg-background px-3 sm:gap-5 sm:px-7">
                 <a href="/projects.html" className="flex shrink-0 items-center gap-2 whitespace-nowrap font-bold sm:text-xl">
                     <img src="/assets/app-icon-catgirl.png" width={34} height={34} className="rounded-lg" alt="" />
-                    角色档案库
+                    莲怜档案
                 </a>
                 <nav aria-label="档案库导航" className="ml-auto flex items-center gap-1 whitespace-nowrap text-sm sm:gap-3">
                     <a href="/projects.html" className="rounded-md px-2 py-1.5 hover:bg-muted">项目</a>

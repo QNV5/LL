@@ -1,3 +1,4 @@
+import { localCanvasCollection, migrateCanvasStorage } from "./archive-local";
 import localforage from "localforage";
 import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { canvasDocumentSchema, sameCanvasVideoRun, type CanvasDocument, type PluginStandaloneWork } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -19,7 +20,7 @@ function removeCanvasTasks(key?: string) {
     });
 }
 
-export function createBrowserStorage(): StorageAdapter {
+export function createBrowserStorage(): StorageAdapter & { migrate(): Promise<void> } {
     const instances = new Map<string, LocalForage>();
     function open(name: string, storeName: string) {
         const id = name + "/" + storeName;
@@ -29,8 +30,17 @@ export function createBrowserStorage(): StorageAdapter {
     const app = (name: string) => open(appDatabase, browserStores[name]);
     const pluginData = (owner: string) => open(pluginDataDatabase, pluginOwnerStore(owner));
     const pluginFiles = (owner: string) => open(pluginFilesDatabase, pluginOwnerStore(owner));
-    const projects = app("projects"), works = app("works"), state = app("state"), preferences = app("preferences");
-    const images = app("images"), media = app("media"), chats = app("chats");
+    const works = app("works"), state = app("state"), preferences = app("preferences");
+    const projects = localCanvasCollection("projects"), chats = localCanvasCollection("chats");
+    const images = localCanvasCollection("images", true), media = localCanvasCollection("media", true);
+    const canvasPluginFiles = (owner: string) => localCanvasCollection(`plugin-files:${owner}`, true);
+    const videoProofs = localCanvasCollection("video-proofs");
+
+    async function migrate() {
+        await migrateCanvasStorage({ projects, chats, images, media }, {
+            projects: app("projects"), chats: app("chats"), images: app("images"), media: app("media"), works,
+        }, pluginFiles);
+    }
 
     async function writeWork(key: string, value: unknown, operation: "create" | "save" | { expected: Parameters<typeof canCompareWorkSync>[1]; updatedAt: string }) {
         const work = serializeStandaloneWork(key, value);
@@ -46,21 +56,32 @@ export function createBrowserStorage(): StorageAdapter {
 
     return {
         kind: "browser",
-        pluginVideoTasks: { prepare: prepareBrowserStorage, read: readPluginVideoReceipt, save: savePluginVideoReceipt },
+        migrate,
+        pluginVideoTasks: {
+            prepare: prepareBrowserStorage, read: readPluginVideoReceipt,
+            async save(next, previous, blob) {
+                const key = next.state.status === "completed" ? next.state.result.storageKey : undefined;
+                if (key && blob) await media.setItem(key, blob);
+                if (key && !blob && !await media.getItem(key)) throw new StorageError("STORAGE_INVALID");
+                return savePluginVideoReceipt(next, previous);
+            },
+        },
         async canvasVideoConnection(task, identity, originalFingerprint) {
-            const key = ["canvas", task.projectId, task.nodeId, task.runId];
-            const write = originalFingerprint !== undefined;
-            return browserStorageTransaction(write ? [pluginVideoTaskStore, browserStores.projects] : [pluginVideoTaskStore], write ? "readwrite" : "readonly", async (tx) => {
-                const proofs = tx.objectStore(pluginVideoTaskStore);
-                const proof = await readIDBRequest(proofs.get(key));
-                if (proof !== undefined) return proof.identity === identity && typeof proof.fingerprint === "string" && (!write || proof.fingerprint === originalFingerprint) ? proof.fingerprint : null;
-                if (!write) return null;
-                const doc: CanvasDocument | undefined = await readIDBRequest(tx.objectStore(browserStores.projects).get(task.projectId));
-                const bound = doc?.nodes.find((node) => node.id === task.nodeId && node.type === "video")?.metadata?.webVideoTask;
-                if (!bound || doc?.id !== task.projectId || !sameCanvasVideoRun(bound, task)) return null;
-                proofs.add({ identity, fingerprint: originalFingerprint }, key);
-                return originalFingerprint;
-            });
+            const key = JSON.stringify([task.projectId, task.nodeId, task.runId]);
+            let proof = await videoProofs.getItem<{ identity: string; fingerprint: string }>(key);
+            if (!proof && originalFingerprint === undefined) {
+                proof = await browserStorageTransaction([pluginVideoTaskStore], "readonly", async tx =>
+                    await readIDBRequest(tx.objectStore(pluginVideoTaskStore).get(["canvas", task.projectId, task.nodeId, task.runId]))) ?? null;
+                if (proof?.identity === identity && typeof proof.fingerprint === "string") await videoProofs.migrate(key, proof);
+            }
+            if (proof) return proof.identity === identity && typeof proof.fingerprint === "string" && (originalFingerprint === undefined || proof.fingerprint === originalFingerprint) ? proof.fingerprint : null;
+            if (originalFingerprint === undefined) return null;
+            const doc = await projects.getItem<CanvasDocument>(task.projectId);
+            const bound = doc?.nodes.find(node => node.id === task.nodeId && node.type === "video")?.metadata?.webVideoTask;
+            if (!bound || doc?.id !== task.projectId || !sameCanvasVideoRun(bound, task)) return null;
+            await videoProofs.migrate(key, { identity, fingerprint: originalFingerprint });
+            const saved = await videoProofs.getItem<{ identity: string; fingerprint: string }>(key);
+            return saved?.identity === identity && saved.fingerprint === originalFingerprint ? originalFingerprint : null;
         },
         state,
         async editAssetLibrary(edits) {
@@ -117,8 +138,8 @@ export function createBrowserStorage(): StorageAdapter {
         imageRecords: app("imageRecords"), videoRecords: app("videoRecords"), audioRecords: app("audioRecords"),
         agentRecords: app("agentRecords") as StorageCollection,
         chats: createBrowserChats(chats, projects),
-        installArchive: installBrowserArchive({ projects, works, chats, preferences, images, media, pluginFiles }),
-        pluginFiles,
+        installArchive: installBrowserArchive({ projects, works, chats, preferences, images, media, pluginFiles: canvasPluginFiles }),
+        pluginFiles: canvasPluginFiles,
         pluginData,
         async comparePluginSyncData(owner, domainId, expected, next) {
             if (!domainId.startsWith(owner + ":")) throw new StorageError("STORAGE_INVALID");

@@ -1,4 +1,4 @@
-import type { StorageAdapter } from "@infinite-canvas/shared/storage";
+import type { StorageAdapter, StorageCollection } from "@infinite-canvas/shared/storage";
 import { canCompareChatSync, chatSyncRecordSchema, ordinaryChatWrite, sameChatSyncRecord, storedChatSyncRecord, StorageError, type ChatSyncRecord } from "@infinite-canvas/shared/storage-data";
 import type { ArchiveThread } from "@infinite-canvas/shared/chat";
 
@@ -13,7 +13,7 @@ function readChat(id: string, stored: StoredChat): ChatSyncRecord {
     return storedChatSyncRecord({ key: id, value: stored });
 }
 
-export function createBrowserChats(rows: LocalForage, projects: LocalForage): StorageAdapter["chats"] {
+export function createBrowserChats(rows: StorageCollection, projects: StorageCollection): StorageAdapter["chats"] {
     async function write(id: string, next: ChatSyncRecord | null, expected?: ChatSyncRecord | null) {
         if (next && (next.id !== id || !chatSyncRecordSchema.safeParse(next).success)) throw new StorageError("STORAGE_INVALID");
         const stored = await rows.getItem<StoredChat>(id);
