@@ -2,8 +2,10 @@
 import base64
 import io
 import json
+import re
 import uuid
 from contextlib import closing
+from http.client import IncompleteRead, RemoteDisconnected
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, HTTPRedirectHandler, build_opener
@@ -30,11 +32,14 @@ def multipart(fields, refs):
     return b''.join(parts), 'multipart/form-data; boundary=' + boundary
 
 
-def render(prompt, refs):
+def render(prompt, refs, options=None, expected_model=None):
     try:
         base, model, key = ai_config.credentials()
     except ValueError as exc:
-        raise Error(409, '请先在项目设置中配置生图接口') from exc
+        raise Error(409, '请先在程序设置中配置生图接口') from exc
+    if expected_model is not None and expected_model != model:
+        raise Error(409, '生图模型配置已变更，请刷新画布')
+    options = options or {}
     fmt = ai_config.settings()['format']
     headers = {'Authorization': 'Bearer ' + key} if key else {}
     content_type = 'application/json'
@@ -42,6 +47,10 @@ def render(prompt, refs):
     if fmt == 'openai':
         endpoint = '/images/edits' if refs else '/images/generations'
         payload = {'model': model, 'prompt': prompt, 'n': 1}
+        if options.get('size') and options['size'] != 'auto':
+            payload['size'] = options['size']
+        if options.get('quality') and options['quality'] != 'auto':
+            payload['quality'] = options['quality']
         if not model.startswith('gpt-image'):
             payload['response_format'] = 'b64_json'
         if refs:
@@ -82,10 +91,45 @@ def render(prompt, refs):
         return mime, image
     except HTTPError as exc:
         raise Error(502, f'生图接口返回 HTTP {exc.code}，请检查模型、接口格式和参考图支持情况') from exc
-    except (OSError, URLError) as exc:
-        raise Error(503, '生图服务不可达或响应超时') from exc
+    except (OSError, URLError, IncompleteRead) as exc:
+        reason = exc.reason if isinstance(exc, URLError) else exc
+        if isinstance(reason, (ConnectionResetError, ConnectionAbortedError, RemoteDisconnected, IncompleteRead)):
+            message = '生图服务提前断开连接，生成结果未确认。请先查看渠道的生成记录，再决定是否重试。'
+        elif isinstance(reason, TimeoutError):
+            message = '等待生图服务响应超时，生成结果未确认。请先查看渠道的生成记录，再决定是否重试。'
+        else:
+            message = '无法连接生图服务，请检查接口地址和网络。'
+        raise Error(503, message) from exc
     except (KeyError, IndexError, StopIteration, TypeError, ValueError) as exc:
         raise Error(502, '生图接口未返回有效图片，请检查所选模型和返回格式') from exc
+
+
+def canvas_images(body):
+    if not isinstance(body, dict) or not isinstance(body.get('prompt'), str) or not body['prompt'].strip() or not isinstance(body.get('model'), str):
+        raise Error(400, '请输入提示词并选择模型')
+    count = body.get('count', 1)
+    inputs = body.get('images', [])
+    if type(count) is not int or not 1 <= count <= 15 or not isinstance(inputs, list) or len(inputs) > 16:
+        raise Error(400, '图片数量或参考图数量超出范围')
+    refs = []
+    for value in inputs:
+        match = re.fullmatch(r'data:image/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)', value) if isinstance(value, str) else None
+        if not match:
+            raise Error(422, '参考图须是受支持的图片')
+        try:
+            data = base64.b64decode(match[2], validate=True)
+        except ValueError as exc:
+            raise Error(422, '参考图无法读取') from exc
+        mime = media.detect(data[:512], '')
+        if not mime.startswith('image/') or len(data) > media.LIMIT['image']:
+            raise Error(422, '参考图格式或大小无效')
+        refs.append((mime, data))
+    options = {key: body[key] for key in ('size', 'quality') if isinstance(body.get(key), str)}
+    results = []
+    for _ in range(count):
+        mime, image = render(body['prompt'], refs, options, expected_model=body['model'])
+        results.append(f'data:{mime};base64,' + base64.b64encode(image).decode())
+    return results
 
 
 def generate(connect, path, project, body):

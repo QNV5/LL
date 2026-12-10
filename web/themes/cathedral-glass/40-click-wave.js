@@ -10,18 +10,23 @@
     const box = target.getBoundingClientRect();
     const x = event.detail ? event.clientX : box.left + box.width / 2;
     const y = event.detail ? event.clientY : box.top + box.height / 2;
+    // 用独立裁剪层限定动画范围，避免波纹扩大文档或弹窗的滚动区域。
+    const host = target.closest('dialog[open]') || document.body;
+    const layer = document.createElement('span');
+    layer.className = 'cathedral-click-wave-layer';
+    layer.setAttribute('aria-hidden', 'true');
+    const layers = document.querySelectorAll('.cathedral-click-wave-layer');
+    if (layers.length >= 12) layers[0].remove();
+    host.append(layer);
+    const bounds = layer.getBoundingClientRect();
+
     const ring = document.createElement('span');
     ring.className = 'cathedral-click-wave';
-    ring.setAttribute('aria-hidden', 'true');
-    ring.style.left = `${x}px`;
-    ring.style.top = `${y}px`;
-    // 弹窗属于顶层，特效放入对应弹窗，避免被弹窗遮住。
-    const host = target.closest('dialog[open]') || document.body;
-    const waves = document.querySelectorAll('.cathedral-click-wave');
-    if (waves.length >= 12) waves[0].remove();
-    host.append(ring);
-    ring.addEventListener('animationend', () => ring.remove(), {once: true});
+    ring.style.left = `${x - bounds.left}px`;
+    ring.style.top = `${y - bounds.top}px`;
+    layer.append(ring);
+    ring.addEventListener('animationend', () => layer.remove(), {once: true});
     // 样式加载失败或动画中断时也清理节点。
-    setTimeout(() => ring.remove(), 1100);
+    setTimeout(() => layer.remove(), 1100);
   }, {capture: true});
 })();

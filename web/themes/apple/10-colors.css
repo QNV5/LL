@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light;
+  --paper: #f4f5f7;
+  --panel: #fff;
+  --ink: #1d1d1f;
+  --muted: #555c68;
+  --line: #d6dae1;
+  --accent: #005ac7;
+  --accent-hover: #00489f;
+  --pale: #e7f1ff;
+  --focus: #005ac7;
+  --sidebar-surface: #eceef2;
+  --panel-radius: 16px;
+  --red: #a92620;
+
+  --apple-control-border: #7a8493;
+  --apple-control-radius: 8px;
+  --apple-sunken: #edf0f4;
+  --apple-selected: #dbeaff;
+  --apple-on-accent: #fff;
+  --apple-action: var(--accent);
+  --apple-action-hover: var(--accent-hover);
+  --apple-topbar: rgb(252 253 255 / 88%);
+  --apple-blur: 12px;
+  --apple-card-shadow: 0 2px 8px rgb(24 37 60 / 5%);
+  --apple-raised-shadow: 0 12px 32px rgb(24 37 60 / 16%);
+  --apple-scrim: rgb(20 29 45 / 32%);
+  --apple-motion: 160ms ease-out;
+
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei UI", system-ui, sans-serif;
+  accent-color: var(--accent);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #1c1c1e;
+    --panel: #28282b;
+    --ink: #f5f5f7;
+    --muted: #b8bcc5;
+    --line: #46474e;
+    --accent: #8ac2ff;
+    --accent-hover: #b5d9ff;
+    --pale: #263a52;
+    --focus: #8ac2ff;
+    --sidebar-surface: #222225;
+    --red: #ffaaa4;
+
+    --apple-control-border: #777a86;
+    --apple-sunken: #202023;
+    --apple-selected: #304b6b;
+    --apple-action: #155ab3;
+    --apple-action-hover: #1a63be;
+    --apple-topbar: rgb(40 40 43 / 88%);
+    --apple-card-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+    --apple-raised-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+    --apple-scrim: rgb(0 0 0 / 60%);
+    --apple-diff-removed-bg: #4b292d;
+    --apple-diff-added-bg: #233d30;
+    --apple-diff-added-text: #a6dfba;
+  }
+}

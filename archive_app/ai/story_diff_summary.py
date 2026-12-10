@@ -78,12 +78,13 @@ def request_summary(text, instructions):
     try:
         endpoint, model, key = ai_config.credentials()
     except ValueError as exc:
-        raise Error(409, '请先在项目设置中配置有效的 AI 接口和密钥') from exc
+        raise Error(409, '请先在程序设置中配置有效的 AI 接口和密钥') from exc
     payload = {'model': model, 'store': False, 'max_output_tokens': 1600, 'input': text,
                'instructions': instructions}
     chat = endpoint.endswith('/chat/completions')
     if chat:
         payload = {'model': model, 'messages': [{'role':'system','content':instructions}, {'role':'user','content':text}]}
+    ai_config.apply_reasoning(payload, ai_config.settings())
     req = Request(endpoint, data=json.dumps(payload).encode(),
                   headers={**({'Authorization':'Bearer '+key} if key else {}), 'Content-Type': 'application/json'})
     try:

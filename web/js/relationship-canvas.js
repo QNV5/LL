@@ -56,7 +56,7 @@ class RelationshipCanvas extends HTMLElement {
       selected = item;
       if (byId.get(item.id) === item) {
         const link = document.createElement('a');
-        link.href = '/#' + encodeURIComponent(item.project_id) + '/characters/' + encodeURIComponent(item.id);
+        link.href = '/archive.html#' + encodeURIComponent(item.project_id) + '/characters/' + encodeURIComponent(item.id);
         link.textContent = '打开角色';
         detail.replaceChildren(personText(item) + '　', link);
       } else detail.textContent = [edgeText(item), item.work, item.description].filter(Boolean).join(' · ');
@@ -116,6 +116,7 @@ class RelationshipCanvas extends HTMLElement {
     }
     const host = this;
     function paint() {
+      if (width === undefined) return;
       // Canvas 不会自动继承 CSS 颜色，绘制时读取主题变量；未配置时沿用浅色配色。
       const style = getComputedStyle(host);
       const color = (key, fallback) => style.getPropertyValue('--graph-' + key).trim() || fallback;
@@ -168,7 +169,9 @@ class RelationshipCanvas extends HTMLElement {
       }
       for(const n of nodes) {
         ctx.beginPath(); ctx.arc(n.x,n.y,18,0,2*Math.PI);ctx.fillStyle=n===selected?color('selected', '#a44921'):color('node', '#245d49');ctx.fill();ctx.strokeStyle=color('node-border', '#245d49');ctx.lineWidth=1.5;ctx.stroke();
-        ctx.fillStyle=color('node-text', 'white');ctx.fillText(Array.from(n.name)[0]||'·',n.x,n.y);
+        const nodeText = color('node-text', 'white');
+        ctx.fillStyle=n===selected?color('selected-node-text', nodeText):nodeText;
+        ctx.fillText(Array.from(n.name)[0]||'·',n.x,n.y);
         ctx.fillStyle=color('text', '#233e32');ctx.fillText(n.name,n.x,n.y+30,110);
         if(n.work && !groupByWork) {ctx.fillStyle=color('muted', '#566b62');ctx.fillText(n.work,n.x,n.y+46,125);}
       }
@@ -228,8 +231,15 @@ class RelationshipCanvas extends HTMLElement {
     // 样式热更新完成后重绘，避免仍显示上一套配色。
     this.themeLoaded = event => { if (event.target.matches?.('link[rel="stylesheet"]')) paint(); };
     document.addEventListener('load', this.themeLoaded, true);
+    this.systemColorScheme = window.matchMedia('(prefers-color-scheme: dark)');
+    this.repaintForColorScheme = paint;
+    this.systemColorScheme.addEventListener('change', this.repaintForColorScheme);
     this.observer=new ResizeObserver(resize); this.observer.observe(canvas);resize();
   }
-  disconnectedCallback() { this.observer?.disconnect(); document.removeEventListener('load', this.themeLoaded, true); }
+  disconnectedCallback() {
+    this.observer?.disconnect();
+    document.removeEventListener('load', this.themeLoaded, true);
+    this.systemColorScheme?.removeEventListener('change', this.repaintForColorScheme);
+  }
 }
 customElements.define('relationship-canvas', RelationshipCanvas);

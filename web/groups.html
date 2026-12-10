@@ -1,6 +1,75 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>项目组 · 角色档案库</title><link rel="stylesheet" href="/css/style.css"><script defer src="/vendor/markdown-it.min.js"></script><script type="module" src="/js/groups.js"></script><script type="module" src="/js/live-update.js"></script><link rel="icon" href="/assets/app-icon-catgirl.png" type="image/png"><link rel="alternate icon" href="/favicon.ico?v=catgirl"><link rel="apple-touch-icon" href="/assets/apple-touch-icon-catgirl.png"></head>
-<body><header class="site-head"><strong class="brand"><img class="app-brand-icon" src="/assets/app-icon-catgirl.png" width="34" height="34" alt="" aria-hidden="true">项目组</strong><a class="button head-action" href="/">返回档案库</a></header>
-<main class="group-main"><h1>跨作品工作区</h1><p id="status" role="status" aria-live="polite"></p>
-<details class="panel" id="creation"><summary>新建项目组</summary><form id="create"><label class="field">项目组名称<input name="name" required maxlength="120"></label><fieldset><legend>选择至少两部作品</legend><div id="projects" class="checks"></div></fieldset><button class="primary">创建项目组</button></form></details>
-<label class="field">当前项目组<select id="group"></select></label><div id="detail"></div></main></body></html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>项目组 · 莲怜档案</title><link rel="stylesheet" href="/css/style.css"><script defer src="/vendor/markdown-it.min.js"></script><script type="module" src="/js/groups.js"></script><script type="module" src="/js/live-update.js"></script><link rel="icon" href="/assets/app-icon-catgirl.png" type="image/png"><link rel="alternate icon" href="/favicon.ico?v=catgirl"><link rel="apple-touch-icon" href="/assets/apple-touch-icon-catgirl.png"></head>
+<body><header class="site-head"><a class="brand" href="/projects.html"><img class="app-brand-icon" src="/assets/app-icon-catgirl.png" width="34" height="34" alt="" aria-hidden="true">莲怜档案</a><a class="button head-action" id="group-back" href="/projects.html">返回项目</a><a class="button" id="group-list-back" href="/groups.html" hidden>返回项目组</a></header>
+<main id="group-picker" class="projects-main">
+  <div class="page-head"><div><p class="overline">我的工作区</p><h1>选择项目组</h1></div><div class="actions"><a class="button" href="/exchange.html?group=">导入项目组</a><a class="button" id="recover-groups" href="/groups.html?view=trash" hidden>恢复已删除项目组</a><button class="primary" id="new-group" disabled>＋ 新建项目组</button></div></div>
+  <label class="field project-search">查找项目组<input type="search" id="group-search" placeholder="搜索名称或简介"></label>
+  <p id="group-feedback" role="status"></p>
+  <div id="group-cards" class="project-cards"></div>
+</main>
+<main id="group-trash" class="projects-main" hidden>
+  <div class="page-head"><h1>恢复已删除项目组</h1><a class="button" href="/groups.html">返回项目组</a></div>
+  <p id="group-trash-status" role="status"></p>
+  <div id="group-trash-list"></div>
+</main>
+<div class="shell group-shell" hidden><aside id="side" aria-label="项目组导航">
+<div class="current-project"><span class="eyebrow">当前项目组</span><strong id="group-current"></strong></div>
+<button type="button" class="nav-toggle" aria-controls="workspace-nav" aria-expanded="false">导航 ▾</button>
+<nav id="workspace-nav" aria-label="项目组功能">
+  <section class="nav-section">
+    <h2>跨作品工作区</h2>
+    <button type="button" id="group-overview" class="nav-btn"><span class="nav-icon" aria-hidden="true">◉</span>概述</button>
+    <button type="button" id="group-appearances" class="nav-btn"><span class="nav-icon" aria-hidden="true">⇄</span>跨作品登场</button>
+    <button type="button" id="group-canvas" class="nav-btn"><span class="nav-icon" aria-hidden="true">▱</span>画布</button>
+  </section>
+  <section class="nav-section">
+    <h2>分析</h2>
+    <button type="button" id="group-graph-nav" class="nav-btn"><span class="nav-icon" aria-hidden="true">⌘</span>图谱</button>
+    <button type="button" id="group-analysis" class="nav-btn"><span class="nav-icon" aria-hidden="true">✧</span>分析</button>
+  </section>
+  <section class="nav-section">
+    <h2>管理</h2>
+    <button type="button" id="group-settings" class="nav-btn"><span class="nav-icon" aria-hidden="true">⚙</span>设置</button>
+  </section>
+</nav></aside>
+<main class="workspace-main group-main">
+  <div class="workspace-content">
+    <div class="page-head"><div><p id="group-overline" class="overline" hidden></p><h1 id="group-title">项目组</h1></div></div>
+    <p id="status" role="status"></p>
+    <div id="detail"></div>
+  </div>
+  <div id="canvas-workspace" hidden></div>
+</main></div>
+<dialog class="project-editor" id="group-editor" aria-labelledby="group-editor-title">
+  <form id="create">
+    <h2 id="group-editor-title">新建项目组</h2>
+    <label class="field">项目组名称<input name="name" required maxlength="120"></label>
+    <label class="field">项目组简介<textarea name="description" rows="5" maxlength="200000"></textarea></label>
+    <fieldset id="group-members"><legend>至少选择两部作品</legend><div id="projects"></div></fieldset>
+    <p id="group-error" class="form-error" role="alert"></p>
+    <div class="actions"><button type="button" id="cancel-group">关闭</button><button class="primary" type="submit">创建项目组</button></div>
+  </form>
+</dialog>
+<dialog class="project-editor" id="group-members-editor" aria-labelledby="group-members-title">
+  <form>
+    <h2 id="group-members-title">编辑成员作品</h2>
+    <label class="field">搜索可选作品<input type="search" name="query" placeholder="搜索作品名称"></label>
+    <div class="source-transfer">
+      <section class="source-transfer-pane" aria-labelledby="available-members-title">
+        <h3 id="available-members-title">可选作品</h3>
+        <ul class="source-transfer-list" data-members="available"></ul>
+      </section>
+      <div class="source-transfer-actions">
+        <button type="button" data-move="add" disabled>加入成员</button>
+        <button type="button" data-move="remove" aria-describedby="group-members-minimum" disabled>移回可选</button>
+      </div>
+      <section class="source-transfer-pane" aria-labelledby="selected-members-title">
+        <h3 id="selected-members-title">已选成员</h3>
+        <ul class="source-transfer-list" data-members="selected"></ul>
+      </section>
+    </div>
+    <p id="group-members-minimum" class="muted">至少保留两部成员作品。</p>
+    <p class="form-error" role="alert"></p>
+    <div class="actions"><button type="button" data-close-members>关闭</button><button class="primary" type="submit">保存</button></div>
+  </form>
+</dialog></body></html>

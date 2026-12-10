@@ -38,6 +38,9 @@ async function openEditor(id, characterId, analyze = false) {
       const drafts = await api(path+'/analyze','POST',{story_id:key});
       if (!results.isConnected) return;
       results.textContent = drafts.length ? '选择一项填入下方，可修改后保存。' : '这份资料中没有可提取的事件。';
+      if (!drafts.length) return;
+      const choices = document.createElement('div');
+      choices.className = 'actions';
       for (const draft of drafts) {
         const button = document.createElement('button');
         button.type = 'button'; button.textContent = draft.title;
@@ -47,8 +50,9 @@ async function openEditor(id, characterId, analyze = false) {
           const cast = new Set([...draft.character_ids, characterId]);
           form.querySelectorAll('[name=cast]').forEach(input => {input.checked = cast.has(input.value);});
         };
-        results.append(button);
+        choices.append(button);
       }
+      results.append(choices);
     } catch (err) { results.textContent = err.message; }
     finally { source.disabled = extract.disabled = false; }
   };

@@ -1,9 +1,13 @@
 const keyFor = version => `archive-release-read:${version}`;
+const renumberedVersions = new Set(['0.4.1', '0.4.0', '0.3.0', '0.2.0', '0.1.1', '0.1.0']);
 const acknowledged = new Set();
 let active;
 function isRead(version) {
   if (acknowledged.has(version)) return true;
-  try { return localStorage.getItem(keyFor(version)) === '1'; }
+  try {
+    if (localStorage.getItem(keyFor(version)) === '1') return true;
+    return renumberedVersions.has(version) && localStorage.getItem(keyFor('1' + version.slice(1))) === '1';
+  }
   catch { return false; }
 }
 

@@ -1,6 +1,13 @@
 /* 点击后显示冰蓝色扩散光环；不拦截鼠标、触摸或键盘操作。 */
-.cathedral-click-wave {
+.cathedral-click-wave-layer {
   position: fixed;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  z-index: 10000;
+}
+.cathedral-click-wave {
+  position: absolute;
   width: 28px;
   height: 28px;
   margin: -14px 0 0 -14px;
@@ -8,8 +15,6 @@
   border-radius: 50%;
   background: radial-gradient(circle, rgba(188, 229, 255, .30), transparent 70%);
   box-shadow: 0 0 16px rgba(163, 219, 255, .65), inset 0 0 8px rgba(207, 241, 255, .35);
-  z-index: 10000;
-  pointer-events: none;
   animation: cathedral-wave-expand .85s ease-out forwards;
 }
 @keyframes cathedral-wave-expand {
@@ -18,5 +23,5 @@
 }
 /* 减少动态效果模式下，不显示扩散动画。 */
 @media (prefers-reduced-motion: reduce) {
-  .cathedral-click-wave { display: none; animation: none; }
+  .cathedral-click-wave-layer { display: none; }
 }

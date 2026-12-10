@@ -25,7 +25,7 @@ def install(args):
     command = ' '.join(map(unit_arg, [':' + sys.executable, '-u', ROOT / 'server.py',
                                       '--db', args.db.expanduser().resolve(), '--port', args.port]))
     unit = f'''[Unit]
-Description=Role Archive
+Description=莲怜档案
 StartLimitIntervalSec=60
 StartLimitBurst=5
 

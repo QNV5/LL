@@ -16,6 +16,7 @@ from archive_app.common import Error
 
 DEFAULT_BASE = 'https://api.openai.com/v1'
 DEFAULT_MODEL = 'gpt-4.1-mini'
+REASONING_LEVELS = ('auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh')
 _path = ContextVar('ai_settings_file', default=None)
 _image = ContextVar('image_provider', default=False)
 _lock = threading.Lock()
@@ -96,7 +97,8 @@ def _effective(saved):
     env_key = os.environ.get('OPENAI_API_KEY', '').strip() if not image and env_base == base else ''
     key = local_key or env_key
     result = {'base_url': base, 'model': model, 'format': fmt, 'configured': bool(key) or (bool(saved) and urlsplit(base).hostname in ('localhost','127.0.0.1','::1')),
-              'key_source': 'local' if local_key else 'environment' if env_key else 'none'}
+              'key_source': 'local' if local_key else 'environment' if env_key else 'none',
+              'reasoning_effort': saved.get('reasoning_effort', 'auto')}
     return result, key
 
 
@@ -107,13 +109,51 @@ def settings():
 def credentials():
     result, key = _effective(_load())
     if not result['configured']:
-        raise ValueError('请在项目设置中配置 AI 接口和密钥')
+        raise ValueError('请在程序设置中配置 AI 接口和密钥')
     suffix = {'responses':'/responses', 'chat':'/chat/completions'}.get(result['format'], '')
     return result['base_url'] + suffix, result['model'], key
 
 
+def apply_reasoning(payload, config):
+    effort = config['reasoning_effort']
+    if config['format'] == 'chat':
+        payload.pop('reasoning_effort', None)
+        if effort != 'auto':
+            payload['reasoning_effort'] = effort
+    else:
+        reasoning = payload.get('reasoning')
+        reasoning = dict(reasoning) if isinstance(reasoning, dict) else {}
+        reasoning.pop('effort', None)
+        if effort != 'auto':
+            reasoning['effort'] = effort
+        if reasoning:
+            payload['reasoning'] = reasoning
+        else:
+            payload.pop('reasoning', None)
+
+
+def discovery_credentials(body):
+    saved, stored_key = _effective(_load())
+    fmt = body.get('format', saved['format'])
+    if fmt not in (('openai', 'gemini', 'sd') if _image.get() else ('responses', 'chat')):
+        raise Error(400, '未知接口格式')
+    base = _base(body.get('base_url', saved['base_url']))
+    if fmt == 'chat':
+        base = base.removesuffix('/chat/completions')
+    key = validate_key(body.get('api_key', ''))
+    if not key and body.get('clear_key') is not True and base == saved['base_url'] and fmt == saved['format']:
+        key = stored_key
+    return base, fmt, key
+
+
+def validate_key(key):
+    if not isinstance(key, str) or len(key) > 4000 or (key and (not key.isascii() or not key.isprintable() or any(c.isspace() for c in key))):
+        raise Error(400, '密钥格式有误')
+    return key
+
+
 def update(body):
-    if not isinstance(body, dict) or set(body) - {'api_key', 'base_url', 'model', 'clear_key', 'format'}:
+    if not isinstance(body, dict) or set(body) - {'api_key', 'base_url', 'model', 'clear_key', 'format', 'reasoning_effort'}:
         raise Error(400, '模型配置包含未知字段')
     with _lock:
         saved = _load()
@@ -124,16 +164,17 @@ def update(body):
             raise Error(400, '未知接口格式')
         if fmt == 'chat': base = base.removesuffix('/chat/completions')
         model = _model(body.get('model', old['model']))
-        key = body.get('api_key', '')
-        if not isinstance(key, str) or len(key) > 4000 or (key and (not key.isascii() or not key.isprintable() or any(c.isspace() for c in key))):
-            raise Error(400, '密钥格式有误')
+        key = validate_key(body.get('api_key', ''))
+        effort = body.get('reasoning_effort', old['reasoning_effort'])
+        if effort not in REASONING_LEVELS or (_image.get() and effort != 'auto'):
+            raise Error(400, '未知思考等级')
         clear = body.get('clear_key', False)
         if type(clear) is not bool or (key and clear):
             raise Error(400, '请选择替换或清除密钥')
         if base != old['base_url'] and old['key_source'] != 'none' and not (key or clear):
             raise Error(400, '更换接口地址时请重新输入该服务的密钥，或选择清除本地密钥')
         secret = _protect(key) if key else '' if clear or base != old['base_url'] else saved.get('secret', '')
-        saved = {'format': fmt, 'base_url': base, 'model': model, 'secret': secret}
+        saved = {'format': fmt, 'base_url': base, 'model': model, 'secret': secret, 'reasoning_effort': effort}
         path = _path.get()
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as tmp:
             tmp_path = Path(tmp.name)

@@ -28,7 +28,7 @@ function apply(next) {
     }
   }
   if (version && next.page !== version.page) {
-    if (edited || document.querySelector('dialog[open]')) offerReload();
+    if (edited || document.querySelector('dialog[open], iframe.workspace-canvas')) offerReload();
     else { location.reload(); return; }
   }
   version = next;
