@@ -6,9 +6,10 @@ import json
 import logging
 import mimetypes
 import os
+import select
+import shutil
 import socket
 import sqlite3
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -131,6 +132,11 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
 
+    def check_chat_connection(self):
+        # A cancelled fetch must not start another model call after a summary or director pass.
+        if select.select([self.connection], [], [], 0)[0] and not self.connection.recv(1, socket.MSG_PEEK):
+            raise ConnectionAbortedError()
+
     def length(self, limit):
         try: size=int(self.headers.get('Content-Length','0'))
         except ValueError: raise Error(400,'请求长度不正确')
@@ -231,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute('BEGIN')
                 prepared = agent.prepare(db, project, body)
             with ai_config.for_database(path):
-                return self.payload(200, agent.answer(*prepared))
+                return self.payload(200, agent.answer(*prepared, before_call=self.check_chat_connection))
         if parts == ['canvas-agent']:
             return canvas_agent.dispatch(self, method)
         if parts == ['updates']:

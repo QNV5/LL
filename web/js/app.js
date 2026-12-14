@@ -146,8 +146,8 @@ export const displayName = (c) =>
 export function pathFor(suffix = "") {
   return `/projects/${seg(state.project.id)}${suffix}`;
 }
-export async function api(path, method = "GET", body) {
-  const init = { method };
+export async function api(path, method = "GET", body, signal) {
+  const init = { method, signal };
   if (body !== undefined) {
     if (body instanceof File) {
       init.body = body;
@@ -300,8 +300,13 @@ document.addEventListener("click", async (e) => {
     notify(err.message);
   }
 });
+function leaveConversation() {
+  document.querySelector('form.agent-panel')?.dispatchEvent(new Event('agent-leave'));
+}
+window.addEventListener("pagehide", leaveConversation);
 window.addEventListener("hashchange", () => refresh());
 export async function refresh() {
+  leaveConversation();
   const request = ++state.token;
   const m = $("#archive-view");
   const programSettings = location.hash === "#/program-settings" || location.hash === "#/settings";

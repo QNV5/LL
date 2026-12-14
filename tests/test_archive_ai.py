@@ -28,6 +28,10 @@ class Model(BaseHTTPRequestHandler):
         self.server.calls.append((self.path, body))
         instructions = body.get('instructions') or body.get('messages', [{}])[0].get('content', '')
         reply = getattr(self.server, 'summary', '远程摘要') if instructions.startswith('你负责压缩对话历史') else self.server.reply
+        if '你是剧情模拟的主控导演' in instructions:
+            reply = self.server.plan
+        if callable(reply):
+            reply = reply(body)
         if self.path.endswith('/images/generations'):
             data = {'data': [{'b64_json': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}]}
         elif self.path.endswith('/responses'):
@@ -570,6 +574,126 @@ class ApiTests(Archive):
         self.assertEqual(json.loads(messages[-1]['content'])['turns'], [{'name': '林月', 'content': '风向变了。'}])
         for actor in (self.second, self.foreign):
             self.request(self.route, {**body, 'earlier': [{'character_id': actor, 'content': 'X'}]}, 400)
+
+    def test_director_selects_one_actor_and_respects_player(self):
+        body = {'mode': 'simulate', 'autoplay': True, 'message': '我不走', 'character_ids': [self.char, self.second],
+                'player_id': self.char, 'history': [{'role': 'user', 'content': '风变了'},
+                                                   {'role': 'assistant', 'content': '陆明：该走了。'}]}
+        for fmt in ('chat', 'responses'):
+            self.configure(fmt)
+            self.upstream.calls.clear()
+            self.upstream.plan = '```json\n{"speaker":2,"guidance":"追问原因"}\n```'
+            result = self.request(self.route, body)
+            self.assertEqual(result['turns'], [{'name': '陆明', 'content': self.upstream.reply}])
+            self.assertNotIn('追问原因', str(result))
+            key = 'messages' if fmt == 'chat' else 'input'
+            plan, line = [json.loads(req[key][-1]['content']) for _, req in self.upstream.calls]
+            self.assertEqual(plan['input_as'], plan['player'])
+            self.assertEqual(plan['speakers'], [plan['cast'][1]])
+            self.assertEqual(line['speaker'], plan['cast'][1])
+            self.assertEqual(line['guidance'], '追问原因')
+            self.assertNotIn('speakers', line)
+            for _, req in self.upstream.calls:
+                self.assertEqual(req[key][-3:-1], body['history'])
+            self.upstream.plan = '{"speaker":0,"guidance":"海面起雾"}'
+            narrator = self.request(self.route, {**body, 'character_ids': [self.char]})
+            self.assertEqual(narrator['turns'][0]['name'], '旁白')
+
+    def test_autoplay_shares_compressed_memory_between_director_and_actor(self):
+        self.configure('chat')
+        self.request('/ai-settings', {'context_window': 4096, 'compress_at': 60}, method='PATCH')
+        self.upstream.plan = '{"speaker":1,"guidance":"捡起罗盘"}'
+        self.upstream.summary = '罗盘落在甲板上。'
+        result = self.request(self.route, {'mode': 'simulate', 'autoplay': True, 'message': '突然停船',
+            'character_ids': [self.char], 'history': [{'role': 'user', 'content': '出发'},
+                                                    {'role': 'assistant', 'content': '海' * 1800}]})
+        self.assertEqual(result['context']['compressed_rounds'], 1)
+        self.assertEqual(result['context']['summary'], self.upstream.summary)
+        summary, director, actor = [req['messages'] for _, req in self.upstream.calls]
+        self.assertNotIn('突然停船', str(summary))
+        for messages in (director, actor):
+            payload = json.loads(messages[-1]['content'])
+            self.assertEqual(payload['summary'], self.upstream.summary)
+            self.assertEqual(payload['question'], '突然停船')
+            self.assertNotIn('海' * 100, str(messages))
+
+    def test_director_invalid_or_cancelled_never_calls_actor(self):
+        self.configure('chat')
+        body = {'mode': 'simulate', 'autoplay': True, 'message': '继续', 'player_id': self.char,
+                'character_ids': [self.char, self.second]}
+        for fields in ({'autoplay': 1}, {'speaker_id': self.second}, {'earlier': [{}]}):
+            self.request(self.route, {**body, **fields}, 400)
+        self.assertFalse(self.upstream.calls)
+        for value in ['{}', '无效', '{"speaker":1,"guidance":"代替玩家"}', '{"speaker":true,"guidance":"错误"}',
+                      '{"speaker":0,"guidance":"旁白"}', '{"speaker":2,"guidance":""}']:
+            self.upstream.plan = value
+            self.request(self.route, body, 502)
+        self.assertEqual(len(self.upstream.calls), 6)
+        self.upstream.plan = '{"speaker":2,"guidance":"回应"}'
+        with ai_config.for_database(self.path), patch.object(server.Handler, 'check_chat_connection',
+                                                             side_effect=[None, ConnectionAbortedError]) as check:
+            with self.assertRaises(ConnectionAbortedError):
+                agent.answer(*agent.prepare(self.db, self.project, body), before_call=check)
+        self.assertEqual(len(self.upstream.calls), 7)
+
+    def test_chapter_target_and_direction_resume(self):
+        self.configure('responses')
+        body = {'mode': 'write', 'message': '写海港', 'interactive': True, 'target_words': 3000,
+                'operation': 'rewrite', 'story_id': self.story, 'character_ids': [self.char]}
+        choice = {'question': '目的地？', 'options': ['返航', '去海岛']}
+        self.upstream.reply = '风' * 1100 + '\n[[DIRECTION]]' + json.dumps(choice)
+        first = self.request(self.route, body)
+        self.assertEqual(first['direction'], choice)
+        self.assertFalse(first['more'])
+        self.assertEqual(first['reply'], '风' * 1100)
+        self.assertEqual(first['word_count'], 1100)
+        prompt = json.loads(self.upstream.calls[-1][1]['input'])
+        self.assertEqual((prompt['target_words'], prompt['segment_words'], prompt['final_segment']), (3000, 2000, False))
+        decisions = [{'question': choice['question'], 'choice': '跟随海豚'}]
+        self.upstream.reply = '海' * 1750
+        final = self.request(self.route, {**body, 'decisions': decisions, 'draft': first['reply']})
+        self.assertEqual(final['word_count'], 2850)
+        self.assertFalse(final['more'])
+        self.assertNotIn('direction', final)
+        self.assertEqual(final['reply'], first['reply'] + '\n\n' + self.upstream.reply)
+        prompt = json.loads(self.upstream.calls[-1][1]['input'])
+        self.assertEqual((prompt['segment_words'], prompt['final_segment']), (1900, True))
+        self.assertEqual(prompt['decisions'], decisions)
+        self.assertEqual(prompt['draft'], first['reply'])
+        self.assertEqual(prompt['operation'], '重写')
+        self.assertEqual(knowledge.read(self.db, self.project, 'stories', self.story)['revision'], 1)
+        self.assertTrue(self.request(self.route, body)['more'])
+        self.upstream.reply = '[[DIRECTION]]' + json.dumps(choice)
+        self.assertEqual(self.request(self.route, body)['reply'], '')
+
+    def test_short_chapter_counts_non_whitespace_and_ignores_repeated_prefix(self):
+        self.configure('chat')
+        body = {'mode': 'write', 'message': '写一段', 'interactive': True, 'target_words': 100,
+                'draft': '一' * 30 + '\n\n' + '二' * 30}
+        self.upstream.reply = body['draft'] + '\n' + '三 ' * 29
+        first = self.request(self.route, body)
+        self.assertTrue(first['more'])
+        self.assertEqual(first['word_count'], 89)
+        self.assertEqual(first['reply'].count(body['draft']), 1)
+        prompt = json.loads(self.upstream.calls[-1][1]['messages'][-1]['content'])
+        self.assertEqual(prompt['segment_words'], 40)
+        self.upstream.reply = '三' * 30
+        self.assertFalse(self.request(self.route, body)['more'])
+
+    def test_chapter_invalid_input_or_model_choices(self):
+        self.configure('chat')
+        body = {'mode': 'write', 'message': '续写', 'interactive': True}
+        for value in (0, 99, 10001, True, '3000', 500.5):
+            self.request(self.route, {**body, 'target_words': value}, 400)
+        for fields in ({'interactive': 1}, {'decisions': [{}]}, {'draft': '水' * 16001}, {'decisions': 3}):
+            self.request(self.route, {**body, **fields}, 400)
+        self.assertFalse(self.upstream.calls)
+        for raw in ('bad', '{}', '{"question":"选择", "options":["相同", "相同"]}',
+                    '{"question":"选择", "options":[null, "远航"]}'):
+            self.upstream.reply = '[[DIRECTION]]' + raw
+            self.request(self.route, body, 502)
+        self.upstream.reply = '重复的段落'
+        self.request(self.route, {**body, 'draft': self.upstream.reply}, 502)
 
     def test_writing_uses_neighbors_or_tail_without_saving(self):
         self.configure('responses')

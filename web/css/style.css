@@ -1311,11 +1311,25 @@ relationship-canvas details .actions { margin-top: 8px; }
 .agent-panel, .agent-panel [class*="field"], .agent-panel .tabs { min-width: 0; }
 .agent-panel .tabs { padding: 0; margin: 0; border: 0; }
 .agent-panel [hidden] { display: none; }
-.scene-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 10px; padding: 14px 22px; background: var(--pale); }
+.scene-options { background: var(--pale); border-bottom: 1px solid var(--line); }
+.scene-options summary, .scene-references summary { cursor: pointer; color: var(--accent); }
+.scene-options summary { padding: 10px 22px; font-size: 14px; overflow-wrap: anywhere; }
+.scene-options summary small { margin-left: 12px; font-size: 13px; }
+.scene-status { font-size: 13px; line-height: 1.6; color: var(--muted); margin-bottom: 8px; overflow-wrap: anywhere; }
+.scene-status:empty { display: none; }
+.agent-composer .agent-bar > .actions { flex-shrink: 0; max-width: 100%; }
+#stop-scene { color: var(--red); }
+.scene-references summary { font-size: 12px; color: var(--muted); }
+.scene-references { margin-bottom: 16px; }
+.scene-direction { background: var(--pale); border-radius: 10px; padding: 12px; margin-bottom: 10px; max-height: 32dvh; overflow: auto; }
+.scene-direction strong, .scene-direction button, .scene-decisions { overflow-wrap: anywhere; white-space: normal; }
+.scene-direction .actions { margin-top: 8px; }
+.scene-direction button { text-align: left; max-width: 100%; }
+.scene-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 4px 22px 14px; }
 .scene-fields .field { display: grid; gap: 5px; margin: 0; font-size: 13px; font-weight: 600; }
-.scene-fields select, .scene-fields button { width: 100%; min-width: 0; max-width: 100%; }
+.scene-fields select, .scene-fields input, .scene-fields button { width: 100%; min-width: 0; max-width: 100%; }
 .scene-hint { grid-column: 1 / -1; overflow-wrap: anywhere; }
-.agent-panel:has(.scene-fields) .agent-log { height: clamp(265px, calc(100dvh - 570px), 720px); }
+.agent-panel:has(.scene-options[open]) .agent-log { height: clamp(265px, calc(100dvh - 570px), 720px); }
 .agent-tools, .chat-attachments:not(:empty) { margin-bottom: 10px; }
 .agent-tools button, .chat-attachments button { font-size: 13px; padding: 5px 10px; overflow-wrap: anywhere; }
 .chat-skills { font-size: 13px; overflow-wrap: anywhere; max-height: 85px; overflow-y: auto; }
@@ -1339,7 +1353,8 @@ relationship-canvas details .actions { margin-top: 8px; }
   .agent-panel > .agent-bar { flex-wrap: wrap; gap: 6px; }
   .agent-panel .tabs { width: 100%; flex-wrap: nowrap; gap: 4px; }
   .agent-panel .tabs button { flex: 1; padding: 8px 3px; font-size: 13px; }
-  .scene-fields { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 12px; }
+  .scene-options summary { padding: 10px 12px; }
+  .scene-fields { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 2px 12px 12px; }
   .agent-panel .agent-bar { flex-wrap: wrap; }
   .agent-composer .agent-bar small { flex: 1 1 165px; }
   .agent-message.mine { max-width: 96%; }

@@ -37,7 +37,8 @@ def _prefix(value, budget):
 
 
 class ChatContext:
-    def __init__(self, history, summary):
+    def __init__(self, history, summary, *, before_call=None):
+        self.before_call = before_call
         self.connection = text.provider()
         config = self.connection[0]
         self.window = config['context_window']
@@ -47,6 +48,11 @@ class ChatContext:
         self.compressed = 0
         self.tokens = 0
         self.calls = 0
+
+    def _request(self, *args, **kwargs):
+        if self.before_call:
+            self.before_call()
+        return text.complete(*args, connection=self.connection, **kwargs)
 
     def _summarize(self, older, output):
         # Never include the new question, archive sources or attachments in this call.
@@ -69,8 +75,7 @@ class ChatContext:
                 if boundary >= 0:
                     end = boundary + 2
             try:
-                result = text.complete(prefix + remaining[:end], instructions, connection=self.connection,
-                                       max_tokens=output)
+                result = self._request(prefix + remaining[:end], instructions, max_tokens=output)
             except Error as exc:
                 raise Error(exc.status, '远程压缩失败，已保留原对话。' + exc.message) from exc
             if len(result) > MAX_SUMMARY or '\x00' in result or estimate(result) > output:
@@ -113,8 +118,8 @@ class ChatContext:
         self.tokens = overhead + estimate(prompt) + sum(costs)
         if self.tokens > available:
             raise Error(413, TOO_LARGE)
-        return text.complete(prompt, instructions, history=self.history, connection=self.connection,
-                             max_tokens=min(max_tokens, self.window - self.tokens))
+        return self._request(prompt, instructions, history=self.history,
+                            max_tokens=min(max_tokens, self.window - self.tokens))
 
     def report(self):
         status = {'input_tokens': self.tokens, 'window': self.window, 'compressed_rounds': self.compressed}

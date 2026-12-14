@@ -20,18 +20,36 @@ ASK = BASE + (
     '检索片段可能不完整。信息不足时明确说明，不能把未检索到说成不存在。'
     '你不能修改资料，不可声称已保存或执行操作。'
 )
+DIRECT = BASE + (
+    '你是剧情模拟的主控导演。每次只安排下一次发言，从 speakers 中选最自然接话的一人。'
+    '依据角色动机、刚才的对白和场景选择，允许追问、抢话、沉默后的转折，不按名单轮流点名。'
+    'input_as 是本次发言者或导演。优先落实最新干预，target 是干预对象。不得替 player 发言或决定。'
+    '给所选角色一个具体、简短的行动或情绪方向，顺着对话逐步推进情节，不写台词，不向角色泄露秘密。'
+    '只返回包含 speaker 和 guidance 两个字段的 JSON 对象，不使用代码围栏。'
+    'speaker 必须是 speakers 中的 source 整数编号，只有旁白可选时填 0。guidance 是不超过 120 字的行动或情绪提示。'
+)
 SIMULATE = BASE + (
     '模拟一轮场景。只扮演 speaker 指定的角色，遵循对应资料编号的人设、口吻和当前情景，'
     '不要使用角色此时不可能知道的情报。player 是玩家代入的角色，其决定与台词留给玩家。'
     'input_as 为导演时将用户要求作为幕后干预，target 表示被干预的角色，否则当作玩家的行动或发言。'
-    '承接历史和本轮先前的 turns，只写自己的简短动作和台词，不重复姓名标题，不替他人决定。'
-    'speaker 为旁白时仅描写环境变化和反馈。留下可互动的悬念，每轮不超过 300 字。'
+    '承接历史和本轮先前的 turns，参考主控的 guidance，只写自己的简短动作和台词，不重复姓名标题，不替他人决定。'
+    '像日常交谈一样自然回应，长短随情境变化，避免重复铺垫或每次都以提问结尾。'
+    'speaker 为旁白时仅描写环境变化和反馈。每轮不超过 300 字。'
 )
 WRITE = BASE + (
     '按 operation 创作可编辑的剧情正文。cast 是重点角色，保持人物动机、叙述视角和原文风格。'
     'sources 标有前文、目标和后文。重写时重新组织目标，扩写时保留目标事件并增加细节，'
     '两者都要衔接前后文，避免重复后文或提前揭示后续情节。续写从最后一篇结尾向前推进，'
     '若项目还没有剧情，则创作开篇。只返回新的正文，不加分析、标题、编号、引用或代码围栏。'
+    'draft 是本章已完成部分，从末尾接写，不重复已有内容。decisions 是用户已确认的方向，优先遵循，不重复询问。'
+    'target_words 是本章总目标字数。若设置了 segment_words，本次只写约该字数，按剩余篇幅安排节奏。'
+    'final_segment 为真时自然收束本章，为假时在完整段落末尾停下，留待后续接写。'
+)
+DIRECTION = (
+    '仅当存在会实质改变剧情的分歧且用户未指定方向时，写到分歧前停下，等待用户选择。'
+    '此时在正文之后另起一行输出标记 [[DIRECTION]]，紧跟 JSON 对象，格式为'
+    '{"question":"是否揭开来客的身份？","options":["现在揭晓","保留悬念"]}。'
+    '列出 2 至 4 个不同的具体方向。可以在开篇前询问。方向明确时仅写正文，不附标记。'
 )
 
 
@@ -91,6 +109,11 @@ def _creative(db, project, body, payload):
         director = body.get('director', False)
         if type(director) is not bool:
             raise Error(400, '干预方式无效')
+        autoplay = body.get('autoplay', False)
+        if type(autoplay) is not bool or (autoplay and (speaker or body.get('earlier'))):
+            raise Error(400, '自动模拟由主控选择下一位发言者')
+        if autoplay:
+            payload['autoplay'] = True
         earlier = body.get('earlier', [])
         if not isinstance(earlier, list) or len(earlier) > 5 or (earlier and not speaker):
             raise Error(400, '本轮已有发言格式无效')
@@ -105,6 +128,7 @@ def _creative(db, project, body, payload):
         payload.update(player=player, target=target, input_as='导演' if director or target or not player else player,
                        speakers=[speaker] if speaker else [c for c in cast.values() if c != player] or ['旁白'])
     else:
+        _writing_options(body, payload)
         action = body.get('operation', 'expand')
         if action not in ('rewrite', 'expand', 'continue') or (story and action == 'continue'):
             raise Error(400, '选中剧情后请选择重写或扩写')
@@ -126,8 +150,8 @@ def prepare(db, project, body):
         raise Error(400, '对话参数无效')
     mode = body.get('mode', 'ask')
     common = {'mode', 'message', 'history', 'summary', 'skills', 'attachment', 'tool_result'}
-    fields = {'ask': {'focus'}, 'simulate': {'character_ids', 'story_id', 'player_id', 'target_id', 'director', 'speaker_id', 'earlier'},
-              'write': {'character_ids', 'story_id', 'operation'}}
+    fields = {'ask': {'focus'}, 'simulate': {'character_ids', 'story_id', 'player_id', 'target_id', 'director', 'speaker_id', 'earlier', 'autoplay'},
+              'write': {'character_ids', 'story_id', 'operation', 'target_words', 'interactive', 'draft', 'decisions'}}
     if not isinstance(mode, str) or mode not in fields or body.keys() - common - fields[mode]:
         raise Error(400, '对话参数无效')
     question = _message(body.get('message'), 4000)
@@ -174,10 +198,92 @@ def _retrieve(db, project, focus, question, history):
     return knowledge.search(db, project, query, limit=6, question=True, focus=focus)['items']
 
 
-def answer(prompt, history, sources):
+def _writing_options(body, payload):
+    interactive = body.get('interactive', False)
+    if type(interactive) is not bool:
+        raise Error(400, '方向确认选项无效')
+    payload['interactive'] = interactive
+    if 'draft' in body:
+        payload['draft'] = _message(body['draft'], 16000)
+    decisions = body.get('decisions', [])
+    if not isinstance(decisions, list) or len(decisions) > 12 or not all(isinstance(d, dict) for d in decisions):
+        raise Error(400, '创作方向记录无效')
+    if decisions:
+        payload['decisions'] = [{'question': _message(d.get('question'), 400), 'choice': _message(d.get('choice'), 4000)}
+                                for d in decisions]
+    if 'target_words' in body:
+        target = body['target_words']
+        if type(target) is not int or not 100 <= target <= 10000:
+            raise Error(400, '章节目标字数须为 100 至 10000 之间的整数')
+        remaining = target - _word_count(payload.get('draft', ''))
+        payload.update(target_words=target, segment_words=min(2000, max(20, remaining)), final_segment=remaining <= 2200)
+
+
+def _word_count(value):
+    return sum(not c.isspace() for c in value)
+
+
+def _model_object(value, label):
+    value = value.strip()
+    if value.startswith('```') and value.endswith('```'):
+        value = value.partition('\n')[2][:-3].strip()
+    try:
+        data = json.loads(value)
+        if isinstance(data, dict):
+            return data
+    except (ValueError, RecursionError):
+        pass
+    raise Error(502, f'{label}格式无效，请重试')
+
+
+def _valid_text(value, limit):
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= limit and '\x00' not in value
+
+
+def _direct(context, payload):
+    plan = _model_object(context.complete(payload, DIRECT, max_tokens=640), '主控返回的发言安排')
+    allowed = {c['source'] if isinstance(c, dict) else 0: c for c in payload['speakers']}
+    speaker = plan.get('speaker')
+    if type(speaker) is not int or speaker not in allowed or not _valid_text(plan.get('guidance'), 400):
+        raise Error(502, '主控未选出有效的发言角色，模拟已停止')
+    payload.update(speakers=[allowed[speaker]], guidance=plan['guidance'].strip())
+
+
+def _write(context, payload):
+    interactive = payload.pop('interactive')
+    instructions = WRITE + (DIRECTION if interactive else '')
+    # Allow room for the choice prompt as well as the requested passage.
+    budget = min(6400, 1200 + 3 * payload.get('segment_words', 2000))
+    result = context.complete(payload, instructions, max_tokens=budget)
+    response = {}
+    if interactive and '[[DIRECTION]]' in result:
+        result, _, raw = result.partition('[[DIRECTION]]')
+        choice = _model_object(raw, '创作方向')
+        options = choice.get('options')
+        if (not _valid_text(choice.get('question'), 400) or not isinstance(options, list) or not 2 <= len(options) <= 4
+                or not all(_valid_text(o, 400) for o in options) or len({o.strip() for o in options}) != len(options)):
+            raise Error(502, '模型给出的创作方向无效，请重试')
+        response['direction'] = {'question': choice['question'].strip(), 'options': [o.strip() for o in options]}
+    previous = payload.get('draft', '')
+    section = result.strip()
+    if previous and section.startswith(previous):
+        section = section[len(previous):].strip()
+    if previous and section and previous.endswith(section):
+        raise Error(502, '模型重复了已有段落，请调整要求后再试')
+    reply = '\n\n'.join(part for part in (previous, section) if part)
+    if len(reply) > 16000 or (not section and 'direction' not in response):
+        raise Error(502, '章节过长或未生成新的正文，请调整要求后再试')
+    count = _word_count(reply)
+    more = 'direction' not in response and count < payload.get('target_words', 0) * 0.9
+    return {**response, 'reply': reply, 'word_count': count, 'more': more}
+
+
+def answer(prompt, history, sources, *, before_call=None):
     payload = json.loads(prompt)
-    context = chat_context.ChatContext(history, payload.pop('summary', ''))
+    context = chat_context.ChatContext(history, payload.pop('summary', ''), before_call=before_call)
     if payload['mode'] == 'simulate':
+        if payload.pop('autoplay', False):
+            _direct(context, payload)
         turns = payload['turns']
         start = len(turns)
         for speaker in payload.pop('speakers'):
@@ -190,6 +296,7 @@ def answer(prompt, history, sources):
         turns = turns[start:]
         reply = '\n\n'.join(f"{t['name']}：{t['content']}" for t in turns)
         return {'reply': reply, 'turns': turns, 'sources': sources, 'context': context.report()}
-    writing = payload['mode'] == 'write'
-    reply = context.complete(payload, WRITE if writing else ASK, max_tokens=6400 if writing else 3200)
+    if payload['mode'] == 'write':
+        return {**_write(context, payload), 'sources': sources, 'context': context.report()}
+    reply = context.complete(payload, ASK, max_tokens=3200)
     return {'reply': reply, 'sources': sources, 'context': context.report()}
