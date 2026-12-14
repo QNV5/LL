@@ -20,6 +20,13 @@ function render(text) {
   return markdown.render(wrapper ? wrapper[2] : text);
 }
 
+// Count only visible lines. Automatic prompts and interrupted replies never take a floor.
+function nextFloor(turn) {
+  if (!turn) return 1;
+  const replies = turn.turns?.length ?? (turn.reply ? 1 : 0);
+  return turn.firstFloor + (turn.automatic ? 0 : 1) + replies;
+}
+
 function session(project, mode) {
   if (mode !== 'ask') project += ':' + mode;
   if (!sessions.has(project)) {
@@ -33,6 +40,14 @@ function session(project, mode) {
         turns = saved.turns;
       }
     } catch {}
+    if (mode === 'simulate') {
+      // Backfill older sessions without renumbering turns retained after compression.
+      let floor = 1;
+      for (const turn of turns) {
+        if (!Number.isSafeInteger(turn.firstFloor) || turn.firstFloor < floor) turn.firstFloor = floor;
+        floor = nextFloor(turn);
+      }
+    }
     sessions.set(project, { key, turns, summaries, skills: [], draft: '', pending: null, error: '', setup: { ...turns.at(-1)?.setup } });
   }
   return sessions.get(project);
@@ -143,10 +158,6 @@ export async function agentPage() {
     </form>`;
 }
 
-function message(author, content, mine = false) {
-  return `<div class="agent-message ${mine ? 'mine' : ''}"><strong>${esc(author)}</strong><div class="chat-markdown">${render(content)}</div></div>`;
-}
-
 function references(sources) {
   if (!sources.length) return '';
   return `<div class="agent-sources actions"><small>本轮参考</small>${sources.map((source, index) => {
@@ -221,6 +232,14 @@ function welcome(mode, focus) {
 
 function turnView(turn, index, mode) {
   const { question, reply, turns, setup } = turn;
+  let floor = turn.firstFloor;
+  function message(author, content, mine = false) {
+    const number = mode === 'simulate' ? floor++ : null;
+    const style = number ? ` scene-message ${number % 2 ? 'odd' : 'even'}` : '';
+    const badge = number ? `<span class="scene-floor">${number} 楼</span>` : '';
+    return `<div class="agent-message${mine ? ' mine' : ''}${style}"><strong>${esc(author)}</strong>${badge}<div class="chat-markdown">${render(content)}</div></div>`;
+  }
+
   const draft = mode === 'write' && index >= 0 && !state.project.archived && reply;
   const decisions = (turn.decisions || []).map(d => `<small>${esc(d.question)} · ${esc(d.choice)}</small>`).join('<br>');
   return `<article${index < 0 ? ' data-pending' : ''}>${turn.automatic ? '' : message(turn.author || '我', question, true)}
@@ -477,6 +496,7 @@ export function wireAgent() {
   async function perform(job) {
     const current = run;
     const { turn, payload } = job;
+    if (sim) turn.firstFloor = nextFloor(chat.turns.at(-1));
     chat.pending = turn;
     chat.error = '';
     current.retry = false;

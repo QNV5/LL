@@ -1321,6 +1321,33 @@ relationship-canvas details .actions { margin-top: 8px; }
 #stop-scene { color: var(--red); }
 .scene-references summary { font-size: 12px; color: var(--muted); }
 .scene-references { margin-bottom: 16px; }
+.agent-message.scene-message {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 16px;
+  width: fit-content;
+  max-width: 86%;
+  margin-block: 10px;
+  padding: 10px 14px;
+  border-radius: 14px 14px 14px 3px;
+}
+.scene-message.mine { border-radius: 14px 14px 3px 14px; }
+.scene-message.odd { background: var(--paper); }
+.scene-message.even { background: var(--pale); }
+.scene-floor {
+  background: var(--panel);
+  color: var(--muted);
+  border-radius: 12px;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.scene-message.even .scene-floor { background: var(--accent); color: var(--paper); }
+.scene-message .chat-markdown { grid-column: 1 / -1; min-width: 0; }
+.scene-message .chat-markdown > :first-child { margin-top: 0; }
+.scene-message .chat-markdown > :last-child { margin-bottom: 0; }
 .scene-direction { background: var(--pale); border-radius: 10px; padding: 12px; margin-bottom: 10px; max-height: 32dvh; overflow: auto; }
 .scene-direction strong, .scene-direction button, .scene-decisions { overflow-wrap: anywhere; white-space: normal; }
 .scene-direction .actions { margin-top: 8px; }
@@ -1357,5 +1384,5 @@ relationship-canvas details .actions { margin-top: 8px; }
   .scene-fields { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 2px 12px 12px; }
   .agent-panel .agent-bar { flex-wrap: wrap; }
   .agent-composer .agent-bar small { flex: 1 1 165px; }
-  .agent-message.mine { max-width: 96%; }
+  .agent-message.mine, .agent-message.scene-message { max-width: 96%; }
 }
