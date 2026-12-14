@@ -184,7 +184,7 @@ function sceneSetup(form, chat, mode) {
       f.voice.innerHTML = options({ ...(player ? { player: '代入角色发言' } : {}), director: '干预整个场景',
         ...Object.fromEntries(cast.map(c => [c.id, '干预 · ' + displayName(c)])) }, setup.voice);
       setup.voice = f.voice.value;
-      hint.textContent = cast.length ? '主控根据对话安排发言。可在发言间隙更换代入角色，随时切换输入身份干预场景。' : '请选择 1 至 6 个角色，可选一段剧情作为场景。';
+      hint.textContent = cast.length ? '主控根据场景安排谁接话，同一角色可以连发 2～3 条消息。可在轮次间更换代入角色，随时切换输入身份插话。' : '请选择 1 至 6 个角色，可选一段剧情作为场景。';
     }
     const scene = stories.find(s => s.id === story)?.name || (mode === 'simulate' ? '自由场景' : '续写');
     const detail = mode === 'simulate' ? [cast.length + ' 位角色', f.voice.selectedOptions[0]?.textContent] :
@@ -220,7 +220,7 @@ function welcome(mode, focus) {
 }
 
 function turnView(turn, index, mode) {
-  const { question, reply, sources, turns, setup } = turn;
+  const { question, reply, turns, setup } = turn;
   const draft = mode === 'write' && index >= 0 && !state.project.archived && reply;
   const decisions = (turn.decisions || []).map(d => `<small>${esc(d.question)} · ${esc(d.choice)}</small>`).join('<br>');
   return `<article${index < 0 ? ' data-pending' : ''}>${turn.automatic ? '' : message(turn.author || '我', question, true)}
@@ -231,9 +231,13 @@ function turnView(turn, index, mode) {
     ${turn.word_count ? `<small>已写 ${turn.word_count} 字${setup.target_words ? ` · 目标约 ${esc(setup.target_words)} 字` : ''}</small>` : ''}
     ${draft ? `<div class="actions"><button type="button" data-new="${index}">另存为新剧情</button>
       ${setup.story_id ? `<button type="button" data-update="${index}">编辑并更新原剧情</button>` : ''}</div>` : ''}
-    ${turns ? '<details class="scene-references"><summary>发言参考与上下文</summary>' : ''}
-    ${mode === 'ask' && sources?.length === 0 ? '<small>本轮未检索到相关档案条目</small>' : sources ? references(sources) : ''}
-    ${turn.usage ? `<small class="muted">${turns ? '角色发言' : '本次请求'}估算输入 ${esc(turn.usage.input_tokens.toLocaleString())} / ${esc(turn.usage.window.toLocaleString())} tokens</small>` : ''}${turns ? '</details>' : ''}</article>`;
+    ${turns && index < 0 ? '' : turnReferences(turn, mode)}</article>`;
+}
+
+function turnReferences({ sources, turns, usage }, mode) {
+  const refs = mode === 'ask' && sources?.length === 0 ? '<small>本轮未检索到相关档案条目</small>' : sources ? references(sources) : '';
+  const cost = usage ? `<small class="muted">${turns ? '角色发言' : '本次请求'}估算输入 ${esc(usage.input_tokens.toLocaleString())} / ${esc(usage.window.toLocaleString())} tokens</small>` : '';
+  return turns ? `<details class="scene-references"><summary>发言参考与上下文</summary>${refs}${cost}</details>` : refs + cost;
 }
 
 function historyInput(turn) {
@@ -322,7 +326,7 @@ export function wireAgent() {
     send.textContent = sim ? (run ? '插话' : '开始模拟') : run?.direction ? '按输入继续' : run?.retry || (
       run ? '生成中…' : writing ? '生成草稿' : '发送');
     status.textContent = run?.queued ? `已排队 · ${run.queued.turn.author}将在当前发言后插话` : run?.status ||
-      (sim ? '每次发言通常调用两次模型，持续运行可能产生费用。停止模拟或离开页面后不再继续。' :
+      (sim ? '每轮通常调用两次模型，连发多条也一样。持续模拟可能产生费用，停止或离开页面后不再继续。' :
        writing ? '长章节会分段生成，可能多次调用模型。确认保存前不会写入档案。' : '');
     direction.hidden = !run?.direction;
     direction.innerHTML = run?.direction ? `<strong>${esc(run.direction.question)}</strong><div class="actions">${run.direction.options.map((o, i) =>
@@ -445,6 +449,30 @@ export function wireAgent() {
   stop.onclick = finish;
   form.addEventListener('agent-leave', finish);
 
+  // Keep unrevealed messages out of the transcript, including on interruption or page exit.
+  function playMessages(current, turn, messages, shown = 1) {
+    turn.turns = messages.slice(0, shown);
+    turn.reply = turn.turns.map(t => `${t.name}：${t.content}`).join('\n\n');
+    const last = turn.turns.at(-1);
+    const more = shown < messages.length && !current.queued;
+    if (!more) commit(turn);
+    if (current.queued) {
+      const next = current.queued;
+      current.queued = null;
+      return perform(next);
+    }
+    current.status = more ? `${last.name} 正在输入… · 可以插话或停止` : '模拟中 · 随时可以插话或停止';
+    draw();
+    const delay = more ? Math.min(3200, 1200 + messages[shown].content.length * 32) : Math.min(6500, 1500 + last.content.length * 28);
+    current.timer = setTimeout(() => {
+      if (current !== run) return;
+      if (!form.isConnected) return finish();
+      current.timer = null;
+      if (more) playMessages(current, turn, messages, shown + 1);
+      else perform(makeTurn(''));
+    }, delay);
+  }
+
   // Serial requests give the director the latest completed line and any new player input.
   async function perform(job) {
     const current = run;
@@ -461,6 +489,7 @@ export function wireAgent() {
       const { direction: choice, more, sources, ...answer } = result;
       // Keep the original revision for conflict checks, even across several writing requests.
       turn.sources ??= sources;
+      if (sim) return playMessages(current, turn, answer.turns);
       const previousCount = turn.word_count || 0;
       Object.assign(turn, answer);
       if (writing && choice) {
@@ -485,21 +514,7 @@ export function wireAgent() {
         return;
       }
       commit(turn);
-      if (!sim) return finish();
-      if (current.queued) {
-        const next = current.queued;
-        current.queued = null;
-        return perform(next);
-      }
-      current.status = '模拟中 · 随时可以插话或停止';
-      draw();
-      const delay = Math.min(6500, 1500 + turn.reply.length * 28);
-      current.timer = setTimeout(() => {
-        if (current !== run) return;
-        if (!form.isConnected) return finish();
-        current.timer = null;
-        perform(makeTurn(''));
-      }, delay);
+      finish();
     } catch (error) {
       if (run !== current) return;
       chat.error = error.message;
@@ -540,6 +555,7 @@ export function wireAgent() {
       if (run.timer) {
         clearTimeout(run.timer);
         run.timer = null;
+        if (chat.pending?.reply) commit(chat.pending);
         return perform(job);
       }
       run.queued = job;

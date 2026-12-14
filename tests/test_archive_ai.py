@@ -599,6 +599,48 @@ class ApiTests(Archive):
             narrator = self.request(self.route, {**body, 'character_ids': [self.char]})
             self.assertEqual(narrator['turns'][0]['name'], '旁白')
 
+    def test_director_schedules_consecutive_messages_with_one_actor_call(self):
+        body = {'mode': 'simulate', 'autoplay': True, 'message': '继续', 'player_id': self.char,
+                'character_ids': [self.char, self.second], 'history': [{'role': 'user', 'content': '走吧'},
+                                                                    {'role': 'assistant', 'content': '陆明：好。'}]}
+        lines = ['等等！', '我刚才说错了。', '是往北。']
+        for fmt in ('chat', 'responses'):
+            self.configure(fmt)
+            self.upstream.calls.clear()
+            self.upstream.plan = '{"speaker":2,"guidance":"改口","message_count":3}'
+            self.upstream.reply = '\n[[NEXT]]\n'.join(lines)
+            result = self.request(self.route, body)
+            self.assertEqual(result['turns'], [{'name': '陆明', 'content': line} for line in lines])
+            self.assertEqual(result['reply'], '\n\n'.join('陆明：' + line for line in lines))
+            self.assertNotIn('[[NEXT]]', str(result))
+            key = 'messages' if fmt == 'chat' else 'input'
+            plan, actor = [json.loads(req[key][-1]['content']) for _, req in self.upstream.calls]
+            self.assertEqual(plan['speakers'], [actor['speaker']])
+            self.assertEqual(actor['message_count'], 3)
+            self.assertEqual(actor['guidance'], '改口')
+
+    def test_consecutive_messages_use_explicit_separators_and_respect_limit(self):
+        self.configure('chat')
+        body = {'mode': 'simulate', 'autoplay': True, 'message': '继续', 'character_ids': [self.char]}
+        self.upstream.plan = '{"speaker":1,"guidance":"补充说明","message_count":2}'
+        for text, expected in [('等一下。\n风停了。', ['等一下。\n风停了。']),
+                               ('等一下。[[NEXT]] [[NEXT]]等一下。[[NEXT]]风停了。[[NEXT]]多余', ['等一下。', '风停了。'])]:
+            self.upstream.reply = text
+            self.assertEqual([t['content'] for t in self.request(self.route, body)['turns']], expected)
+        for text in ['[[NEXT]]', '风\x00[[NEXT]]停了。', '风' * 2301]:
+            self.upstream.reply = text
+            self.request(self.route, body, 502)
+
+    def test_director_rejects_invalid_message_counts_before_actor_call(self):
+        self.configure('chat')
+        body = {'mode': 'simulate', 'autoplay': True, 'message': '继续', 'character_ids': [self.char]}
+        for count in (True, 0, 4, '2', 1.5, None):
+            self.upstream.plan = json.dumps({'speaker': 1, 'guidance': '继续', 'message_count': count})
+            self.request(self.route, body, 502)
+        self.upstream.plan = '{"speaker":0,"guidance":"下雨","message_count":2}'
+        self.request(self.route, {**body, 'player_id': self.char}, 502)
+        self.assertEqual(len(self.upstream.calls), 7)
+
     def test_autoplay_shares_compressed_memory_between_director_and_actor(self):
         self.configure('chat')
         self.request('/ai-settings', {'context_window': 4096, 'compress_at': 60}, method='PATCH')

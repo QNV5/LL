@@ -21,12 +21,14 @@ ASK = BASE + (
     '你不能修改资料，不可声称已保存或执行操作。'
 )
 DIRECT = BASE + (
-    '你是剧情模拟的主控导演。每次只安排下一次发言，从 speakers 中选最自然接话的一人。'
+    '你是剧情模拟的主控导演。每轮从 speakers 中选最自然接话的一人，可以和上一轮是同一个人。'
     '依据角色动机、刚才的对白和场景选择，允许追问、抢话、沉默后的转折，不按名单轮流点名。'
     'input_as 是本次发言者或导演。优先落实最新干预，target 是干预对象。不得替 player 发言或决定。'
     '给所选角色一个具体、简短的行动或情绪方向，顺着对话逐步推进情节，不写台词，不向角色泄露秘密。'
-    '只返回包含 speaker 和 guidance 两个字段的 JSON 对象，不使用代码围栏。'
+    '只返回包含 speaker、guidance 和 message_count 的 JSON 对象，不使用代码围栏。'
     'speaker 必须是 speakers 中的 source 整数编号，只有旁白可选时填 0。guidance 是不超过 120 字的行动或情绪提示。'
+    'message_count 是同一人本轮连续发送的消息条数，通常填整数 1。情绪急切、犹豫改口、追问或补充细节时，'
+    '可安排 2 或 3 条有独立意思的短消息。需要等别人回应时只发 1 条，旁白始终只发 1 条。'
 )
 SIMULATE = BASE + (
     '模拟一轮场景。只扮演 speaker 指定的角色，遵循对应资料编号的人设、口吻和当前情景，'
@@ -35,6 +37,10 @@ SIMULATE = BASE + (
     '承接历史和本轮先前的 turns，参考主控的 guidance，只写自己的简短动作和台词，不重复姓名标题，不替他人决定。'
     '像日常交谈一样自然回应，长短随情境变化，避免重复铺垫或每次都以提问结尾。'
     'speaker 为旁白时仅描写环境变化和反馈。每轮不超过 300 字。'
+)
+CONSECUTIVE = (
+    '本轮由你一个人连续发 message_count 条短消息，每条补充新的动作或意思，像自然停顿后又接着说。'
+    '消息之间只用 [[NEXT]] 分隔，不加序号或姓名。不假设对方已经回答，不为凑条数拆句或重复。'
 )
 WRITE = BASE + (
     '按 operation 创作可编辑的剧情正文。cast 是重点角色，保持人物动机、叙述视角和原文风格。'
@@ -246,7 +252,30 @@ def _direct(context, payload):
     speaker = plan.get('speaker')
     if type(speaker) is not int or speaker not in allowed or not _valid_text(plan.get('guidance'), 400):
         raise Error(502, '主控未选出有效的发言角色，模拟已停止')
-    payload.update(speakers=[allowed[speaker]], guidance=plan['guidance'].strip())
+    count = plan.get('message_count', 1)
+    if type(count) is not int or not 1 <= count <= 3 or (speaker == 0 and count != 1):
+        raise Error(502, '主控安排的连续消息条数无效，模拟已停止')
+    payload.update(speakers=[allowed[speaker]], guidance=plan['guidance'].strip(), message_count=count)
+
+
+def _speak(context, payload):
+    count = payload.get('message_count', 1)
+    instructions = SIMULATE + (CONSECUTIVE if count > 1 else '')
+    text = context.complete(payload, instructions, max_tokens=900)
+    if len(text) > 2300:
+        raise Error(502, '单人发言过长，请要求角色简短回应')
+    if 'message_count' not in payload:
+        return [text]  # Legacy manual turns are plain text.
+    messages = []
+    for part in text.split('[[NEXT]]'):
+        part = part.strip()
+        if part and (not messages or part != messages[-1]):
+            messages.append(part)
+        if len(messages) == count:
+            break
+    if not messages or '\x00' in text:
+        raise Error(502, '角色未生成有效的发言，模拟已停止')
+    return messages
 
 
 def _write(context, payload):
@@ -288,11 +317,8 @@ def answer(prompt, history, sources, *, before_call=None):
         start = len(turns)
         for speaker in payload.pop('speakers'):
             payload['speaker'] = speaker
-            line = context.complete(payload, SIMULATE, max_tokens=900)
-            if len(line) > 2300:
-                raise Error(502, '单人发言过长，请要求角色简短回应')
             name = speaker['name'] if isinstance(speaker, dict) else speaker
-            turns.append({'name': name, 'content': line})
+            turns.extend({'name': name, 'content': line} for line in _speak(context, payload))
         turns = turns[start:]
         reply = '\n\n'.join(f"{t['name']}：{t['content']}" for t in turns)
         return {'reply': reply, 'turns': turns, 'sources': sources, 'context': context.report()}
