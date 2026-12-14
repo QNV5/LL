@@ -708,6 +708,33 @@ class ApiTests(Archive):
         self.upstream.reply = '[[DIRECTION]]' + json.dumps(choice)
         self.assertEqual(self.request(self.route, body)['reply'], '')
 
+    def test_long_chapter_reaches_final_segment_and_can_be_used_as_history(self):
+        self.configure('chat')
+        body = {'mode': 'write', 'message': '写海港', 'target_words': 30000, 'interactive': True}
+        draft = '风' * 13000 + '\n\n' + '海' * 13000
+        self.upstream.reply = '雨' * 2000
+        scene = self.request(self.route, {**body, 'draft': draft})
+        self.assertEqual(scene['word_count'], 28000)
+        self.assertTrue(scene['more'])  # The model has not been asked to write the ending yet.
+        self.assertFalse(json.loads(self.upstream.calls[-1][1]['messages'][-1]['content'])['final_segment'])
+        self.upstream.reply = '晴' * 2000
+        chapter = self.request(self.route, {**body, 'draft': scene['reply']})
+        self.assertEqual(chapter['word_count'], 30000)
+        self.assertFalse(chapter['more'])
+        self.assertEqual(chapter['reply'], draft + '\n\n' + '雨' * 2000 + '\n\n' + '晴' * 2000)
+        last = json.loads(self.upstream.calls[-1][1]['messages'][-1]['content'])
+        self.assertEqual((last['target_words'], last['segment_words'], last['final_segment']), (30000, 2000, True))
+
+        history = [{'role': 'user', 'content': body['message']}, {'role': 'assistant', 'content': chapter['reply']}]
+        self.request(self.route, {'message': '提问', 'history': history}, 400)
+        self.request('/ai-settings', {'context_window': 32768}, method='PATCH')
+        self.upstream.reply = '抵达海港。'
+        following = self.request(self.route, {'mode': 'write', 'message': '继续', 'history': history})
+        self.assertEqual(following['context']['compressed_rounds'], 1)
+        self.assertEqual(following['reply'], self.upstream.reply)
+        self.assertIn('远程摘要', str(self.upstream.calls[-1]))
+        self.assertNotIn('风' * 100, str(self.upstream.calls[-1]))
+
     def test_short_chapter_counts_non_whitespace_and_ignores_repeated_prefix(self):
         self.configure('chat')
         body = {'mode': 'write', 'message': '写一段', 'interactive': True, 'target_words': 100,
@@ -725,9 +752,9 @@ class ApiTests(Archive):
     def test_chapter_invalid_input_or_model_choices(self):
         self.configure('chat')
         body = {'mode': 'write', 'message': '续写', 'interactive': True}
-        for value in (0, 99, 10001, True, '3000', 500.5):
+        for value in (0, 99, 30001, True, '3000', 500.5):
             self.request(self.route, {**body, 'target_words': value}, 400)
-        for fields in ({'interactive': 1}, {'decisions': [{}]}, {'draft': '水' * 16001}, {'decisions': 3}):
+        for fields in ({'interactive': 1}, {'decisions': [{}]}, {'draft': '水' * (agent.MAX_DRAFT_CHARS + 1)}, {'decisions': 3}):
             self.request(self.route, {**body, **fields}, 400)
         self.assertFalse(self.upstream.calls)
         for raw in ('bad', '{}', '{"question":"选择", "options":["相同", "相同"]}',

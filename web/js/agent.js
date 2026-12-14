@@ -96,9 +96,9 @@ function sceneFields(mode, data, setup) {
     ${sim ? `<label class="field">玩家代入<select name="player_id"></select></label>
       <label class="field">输入身份<select name="voice"></select></label>` :
       `<label class="field">创作方式<select name="operation"></select></label>
-       <label class="field">章节目标字数<input name="target_words" type="number" min="100" max="10000" step="1"
-         value="${esc(setup.target_words || '')}" list="chapter-lengths" placeholder="留空不限" title="请输入 100 到 10000 之间的整数"></label>
-       <datalist id="chapter-lengths">${[500, 1000, 2000, 3000, 5000, 8000, 10000].map(n => `<option value="${n}"></option>`).join('')}</datalist>`}
+       <label class="field">章节目标字数<input name="target_words" type="number" min="100" max="30000" step="1"
+         value="${esc(setup.target_words || '')}" list="chapter-lengths" placeholder="留空不限" title="请输入 100 到 30000 之间的整数"></label>
+       <datalist id="chapter-lengths">${[500, 1000, 2000, 3000, 5000, 8000, 10000, 15000, 20000, 25000, 30000].map(n => `<option value="${n}"></option>`).join('')}</datalist>`}
     <small class="scene-hint"></small></div></details>`;
 }
 
@@ -176,7 +176,7 @@ function sceneSetup(form, chat, mode) {
       const index = stories.findIndex(s => s.id === story);
       const refs = story ? stories.slice(Math.max(0, index - 2), index + 3) : stories.slice(-3);
       const context = refs.length ? '自动参考 · ' + refs.map(s => s.name).join(' / ') : '还没有剧情，将从开篇写起';
-      hint.textContent = `${context}。章节目标可填 100 到 10000 字。`;
+      hint.textContent = `${context}。章节目标可填 100 到 30000 字。`;
     } else {
       const roles = Object.fromEntries(cast.map(c => [c.id, displayName(c)]));
       f.player_id.innerHTML = options({ '': '旁观 / 导演', ...roles }, setup.player_id);
@@ -503,7 +503,8 @@ export function wireAgent() {
       if (writing && more) {
         payload.draft = turn.reply;
         const short = turn.word_count - previousCount < 50;
-        const pause = ++current.segments >= 8 || (short && current.short);
+        const segmentLimit = Math.max(8, Math.ceil(payload.target_words / 1250));
+        const pause = ++current.segments >= segmentLimit || (short && current.short);
         current.short = short;
         if (!pause) return perform(job);
         current.segments = 0;
