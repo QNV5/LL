@@ -1165,6 +1165,7 @@ register("delete-project", () => {
 });
 register("ai-settings", async () => {
   const config = await api("/ai-settings");
+  if (!config.context_window) return notify('请重启莲怜档案以加载新版对话设置');
   modal("配置 AI 接口",
     '<p>本机所有项目的对话、文本分析与提示词润色共用此接口。请填写所选协议的服务基础地址。</p>' +
     select("format", "接口格式", {responses:"OpenAI Responses",chat:"Chat Completions 兼容（含本地服务）"}, config.format || "responses") +
@@ -1173,11 +1174,16 @@ register("ai-settings", async () => {
     modelPickerFields +
     select("reasoning_effort", "思考等级", {auto:"跟随服务默认",none:"关闭",minimal:"极低",low:"低",medium:"中",high:"高",xhigh:"极高"}, config.reasoning_effort || "auto") +
     '<p class="muted">可用等级取决于所选模型。接口不支持时可切回服务默认。</p>' +
+    field("context_window", "对话上下文窗口（tokens）", config.context_window, "number", 'required min="2048" max="2097152" step="1"') +
+    field("compress_at", "自动远程压缩阈值（%）", config.compress_at, "number", 'required min="50" max="95" step="1"') +
+    '<p class="muted">按模型支持的窗口填写。估算输入达到阈值时，系统会额外调用当前文本模型，总结较早的对话，可能产生费用。页面仍显示最近 30 轮原文。</p>' +
     field("api_key", config.configured ? "API 密钥（留空保留当前密钥）" : "API 密钥", "", "password", 'autocomplete="new-password"') +
     (config.key_source === "local" ? '<label><input type="checkbox" name="clear_key">清除本机保存的密钥</label>' : '') +
     '<p class="muted">密钥由本机服务保存。启用分析后，所选服务会收到参与分析的角色资料与剧情原文。</p>',
     async (f) => {
       const data = formObject(f);
+      data.context_window = Number(f.get('context_window'));
+      data.compress_at = Number(f.get('compress_at'));
       if (!data.api_key) delete data.api_key;
       if (data.clear_key) data.clear_key = true;
       await api("/ai-settings", "PATCH", data);
@@ -1258,8 +1264,9 @@ async function aiSettingsPanel() {
     throw error;
   })]);
   const model = config => config.configured ? `已配置 · ${esc(config.model)}` : '尚未配置';
+  const context = text.context_window ? `对话上下文 ${text.context_window.toLocaleString()} tokens · ${text.compress_at}% 远程压缩` : '请重启莲怜档案以加载新版对话设置';
   return `<section class="panel"><h2>AI 接口</h2><p class="muted">文本和生图接口供本机项目共用。</p>
-    <div class="settings-row"><div><h3>对话、文本分析与提示词润色</h3><p class="muted">${model(text)}</p></div>${btn('配置文本接口', 'ai-settings')}</div>
+    <div class="settings-row"><div><h3>对话、文本分析与提示词润色</h3><p class="muted">${model(text)} · ${context}</p></div>${btn('配置文本接口', 'ai-settings')}</div>
     <div class="settings-row"><div><h3>AI 生图</h3><p class="muted">${image ? model(image) : '当前后台缺少生图接口，请关闭旧的莲怜档案进程并重新启动。'}</p></div>
       ${image ? btn('配置生图接口', 'image-settings') : ''}</div></section>`;
 }

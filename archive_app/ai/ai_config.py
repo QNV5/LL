@@ -16,6 +16,8 @@ from archive_app.common import Error
 
 DEFAULT_BASE = 'https://api.openai.com/v1'
 DEFAULT_MODEL = 'gpt-4.1-mini'
+DEFAULT_CONTEXT_WINDOW = 65536
+DEFAULT_COMPRESS_AT = 80
 REASONING_LEVELS = ('auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh')
 _path = ContextVar('ai_settings_file', default=None)
 _image = ContextVar('image_provider', default=False)
@@ -103,6 +105,9 @@ def _effective(saved):
     result = {'base_url': base, 'model': model, 'format': fmt, 'configured': bool(key) or (bool(saved) and urlsplit(base).hostname in ('localhost','127.0.0.1','::1')),
               'key_source': 'local' if local_key else 'environment' if env_key else 'none',
               'reasoning_effort': saved.get('reasoning_effort', 'auto')}
+    if not image:
+        result.update(context_window=saved.get('context_window', DEFAULT_CONTEXT_WINDOW),
+                      compress_at=saved.get('compress_at', DEFAULT_COMPRESS_AT))
     return result, key
 
 
@@ -158,7 +163,10 @@ def validate_key(key):
 
 
 def update(body):
-    if not isinstance(body, dict) or set(body) - {'api_key', 'base_url', 'model', 'clear_key', 'format', 'reasoning_effort'}:
+    allowed = {'api_key', 'base_url', 'model', 'clear_key', 'format', 'reasoning_effort'}
+    if not _image.get():
+        allowed.update(('context_window', 'compress_at'))
+    if not isinstance(body, dict) or set(body) - allowed:
         raise Error(400, '模型配置包含未知字段')
     with _lock:
         saved = _load()
@@ -180,6 +188,14 @@ def update(body):
             raise Error(400, '更换接口地址时请重新输入该服务的密钥，或选择清除本地密钥')
         secret = _protect(key) if key else '' if clear or base != old['base_url'] else saved.get('secret', '')
         saved = {'format': fmt, 'base_url': base, 'model': model, 'secret': secret, 'reasoning_effort': effort}
+        if not _image.get():
+            window = body.get('context_window', old['context_window'])
+            threshold = body.get('compress_at', old['compress_at'])
+            if type(window) is not int or not 2048 <= window <= 2097152:
+                raise Error(400, '对话上下文窗口须为 2048 至 2097152 之间的整数')
+            if type(threshold) is not int or not 50 <= threshold <= 95:
+                raise Error(400, '远程压缩阈值须为 50 至 95 之间的整数')
+            saved.update(context_window=window, compress_at=threshold)
         path = _path.get()
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as tmp:
             tmp_path = Path(tmp.name)

@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from archive_app import server
-from archive_app.ai import agent, ai_config, illustration, knowledge, mcp_server, story_diff_summary
+from archive_app.ai import agent, ai_config, chat_context, illustration, knowledge, mcp_server, story_diff_summary
 from archive_app.common import Error
 from archive_app.domain import core, relations, timeline
 
@@ -26,7 +26,8 @@ class Model(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         self.server.calls.append((self.path, body))
-        reply = self.server.reply
+        instructions = body.get('instructions') or body.get('messages', [{}])[0].get('content', '')
+        reply = getattr(self.server, 'summary', '远程摘要') if instructions.startswith('你负责压缩对话历史') else self.server.reply
         if self.path.endswith('/images/generations'):
             data = {'data': [{'b64_json': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}]}
         elif self.path.endswith('/responses'):
@@ -126,14 +127,15 @@ class KnowledgeTests(Archive):
         prompt, history, refs = agent.prepare(self.db, self.project, {'message': '概括这份资料',
             'focus': {'kind': 'stories', 'id': self.story}, 'history': turns})
         data = json.loads(prompt)
-        self.assertEqual(history, turns[-4:])
+        # Prepare must not silently drop the prefix the model needs to compress.
+        self.assertEqual(history, turns)
         self.assertEqual(refs[data['focus'] - 1]['id'], self.story)
         self.assertEqual(len(data['project']['description']), 4000)
         self.assertTrue(data['project']['truncated'])
         self.assertTrue(data['sources'][0]['truncated'])
         self.assertLessEqual(len(data['sources'][0]['excerpt']), 2200)
         with self.assertRaises(Error):
-            agent.prepare(self.db, self.project, {'message': '问题', 'history': turns + turns[:2]})
+            agent.prepare(self.db, self.project, {'message': '问题', 'history': turns[:2] * (chat_context.MAX_ROUNDS + 1)})
 
     def test_mcp_live_scope(self):
         session = mcp_server.Session(self.path, self.project)
@@ -356,6 +358,126 @@ class ApiTests(Archive):
             self.assertIn('海城领航员', str(payload))
             self.assertNotIn('私密信息', str(payload))
             self.assertNotIn('外部角色', str(payload))
+
+    def test_context_settings_limits_and_isolation(self):
+        config = self.request('/ai-settings')
+        self.assertEqual((config['context_window'], config['compress_at']), (65536, 80))
+        self.configure('chat')
+        for fields in ({'context_window': 2047}, {'context_window': 2097153}, {'context_window': '4096'},
+                       {'compress_at': True}, {'compress_at': 49}, {'compress_at': 96}, {'compress_at': 75.5}):
+            self.request('/ai-settings', fields, 400, method='PATCH')
+        self.request('/ai-settings', {'context_window': 8192, 'compress_at': 70}, method='PATCH')
+        self.request('/ai-settings', {'model': 'another-model'}, method='PATCH')
+        for route in ('/ai-settings', self.route):
+            data = self.request(route)
+            self.assertEqual((data['context_window'], data['compress_at']), (8192, 70))
+        self.assertNotIn('context_window', self.request('/image-settings'))
+        self.request('/image-settings', {'context_window': 4096}, 400, method='PATCH')
+        self.assertFalse(self.upstream.calls)
+
+    def test_remote_summary_and_recent_pairs_both_protocols(self):
+        old = [{'role': 'user', 'content': '旧请求'}, {'role': 'assistant', 'content': '甲' * 1900}]
+        recent = [{'role': 'user', 'content': '最近的问题'}, {'role': 'assistant', 'content': '近期回答'}]
+        for fmt in ('chat', 'responses'):
+            self.configure(fmt)
+            self.request('/ai-settings', {'context_window': 4096, 'compress_at': 60}, method='PATCH')
+            self.upstream.calls.clear()
+            body = {'message': '本次问题', 'history': old + recent, 'summary': '已有记忆', 'attachment': '当前文档'}
+            result = self.request(self.route, body)
+            context = result['context']
+            self.assertEqual((context['summary'], context['compressed_rounds']), ('远程摘要', 1))
+            self.assertEqual(context['window'], 4096)
+            self.assertLess(context['input_tokens'], 4096 * .60)
+            (first_path, compact), (last_path, answer) = self.upstream.calls
+            self.assertEqual(first_path, last_path)
+            self.assertEqual(compact['model'], answer['model'])
+            for value in ('已有记忆', '旧请求', '甲' * 1900):
+                self.assertIn(value, str(compact))
+                self.assertNotIn(value, str(answer))
+            for value in ('最近的问题', '近期回答', '本次问题', '当前文档', '海上城'):
+                self.assertNotIn(value, str(compact))
+                self.assertIn(value, str(answer))
+            messages = answer['messages'][1:] if fmt == 'chat' else answer['input']
+            self.assertEqual(messages[:-1], recent)
+            self.assertEqual(json.loads(messages[-1]['content'])['summary'], '远程摘要')
+            key = 'max_completion_tokens' if fmt == 'chat' else 'max_output_tokens'
+            self.assertLessEqual(answer[key] + context['input_tokens'], 4096)
+            for payload in (compact, answer):
+                if fmt == 'responses':
+                    self.assertFalse(payload['store'])
+            # A subsequent call only needs the returned summary and the remaining raw pairs.
+            again = self.request(self.route, {'summary': context['summary'], 'history': recent, 'message': '接着说'})
+            self.assertEqual(len(self.upstream.calls), 3)
+            self.assertIn('远程摘要', str(self.upstream.calls[-1]))
+            self.assertNotIn('summary', again['context'])
+            self.assertEqual(again['context']['compressed_rounds'], 0)
+
+    def test_threshold_counts_current_material_and_keeps_long_history(self):
+        self.configure('chat')
+        self.request('/ai-settings', {'context_window': 8192, 'compress_at': 70}, method='PATCH')
+        history = [{'role': 'user', 'content': '问'}, {'role': 'assistant', 'content': '答' * 260}] * 9
+        body = {'message': '本轮', 'history': history}
+        result = self.request(self.route, body)
+        self.assertEqual(result['context']['compressed_rounds'], 0)
+        self.assertEqual(self.upstream.calls[0][1]['messages'][1:-1], history)
+        result = self.request(self.route, {**body, 'tool_result': '结果' * 1200})
+        self.assertGreater(result['context']['compressed_rounds'], 0)
+        self.assertEqual(len(self.upstream.calls), 3)
+        self.assertNotIn('结果' * 100, str(self.upstream.calls[-2]))
+        self.assertIn('结果' * 1200, str(self.upstream.calls[-1]))
+
+    def test_remote_compression_splits_oversized_history_and_reuses_summary(self):
+        self.configure('chat')
+        self.request('/ai-settings', {'context_window': 4096}, method='PATCH')
+        history = [{'role': 'user', 'content': '开头'}, {'role': 'assistant', 'content': '风' * 6000 + '结尾'}]
+        body = {'message': '码头', 'history': history, 'mode': 'simulate', 'character_ids': [self.char, self.second]}
+        result = self.request(self.route, body)
+        calls = [req for _, req in self.upstream.calls]
+        self.assertGreater(len(calls), 3)
+        self.assertEqual(result['context']['compressed_rounds'], 1)
+        self.assertEqual(len(result['turns']), 2)
+        self.assertIn('开头', str(calls[0]))
+        self.assertIn('结尾', str(calls[-3]))
+        self.assertEqual(sum(str(req).count('风') for req in calls[:-2]), 6000)
+        for req in calls[1:]:
+            self.assertIn('远程摘要', str(req))
+        for req in calls[-2:]:
+            self.assertNotIn('风' * 100, str(req))
+            self.assertIn('码头', str(req))
+        for req in calls:
+            budget = sum(chat_context.estimate(m['content']) for m in req['messages']) + req['max_completion_tokens']
+            self.assertLessEqual(budget, 4096)
+
+    def test_window_reduction_rejects_uncompressible_history_before_remote_calls(self):
+        self.configure('responses')
+        self.request('/ai-settings', {'context_window': 2048}, method='PATCH')
+        history = [{'role': 'user', 'content': '旧问题'}, {'role': 'assistant', 'content': '旧' * 16000}]
+        error = self.request(self.route, {'message': '继续', 'history': history}, 413)
+        self.assertIn('历史过长', str(error))
+        self.assertFalse(self.upstream.calls)
+
+    def test_context_overflow_and_compression_failure_do_not_send_incomplete_history(self):
+        self.configure('responses')
+        self.request('/ai-settings', {'context_window': 4096, 'compress_at': 60}, method='PATCH')
+        body = {'message': '写作', 'mode': 'write', 'history': [
+            {'role': 'user', 'content': '问题'}, {'role': 'assistant', 'content': '海' * 2500}]}
+        self.request(self.route, {**body, 'summary': '记忆' * 4100}, 400)
+        self.request(self.route, {**body, 'summary': 100}, 400)
+        self.request(self.route, body, 413)  # Story alone is larger than the configured window.
+        self.assertFalse(self.upstream.calls)
+        with self.db:
+            core.handle(self.db, 'DELETE', ['projects', self.project, 'stories', self.story], {})
+        for summary in ('', '过长' * 800):
+            self.upstream.summary = summary
+            error = self.request(self.route, body, 502)
+            self.assertIn('远程压缩', str(error))
+        self.assertEqual(len(self.upstream.calls), 2)
+        self.upstream.summary = '已回顾'
+        result = self.request(self.route, body)
+        self.assertEqual(result['context']['summary'], '已回顾')
+        self.assertEqual(len(self.upstream.calls), 4)
+        self.assertIn('已回顾', str(self.upstream.calls[-1]))
+        self.assertIn('续写', str(self.upstream.calls[-1]))
 
     def test_reject_invalid_inputs_before_contacting_model(self):
         self.configure('chat')

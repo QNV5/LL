@@ -226,7 +226,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Error(405, '不支持此操作')
             if self.headers.get_content_type() != 'application/json':
                 raise Error(415, '需要 JSON 请求')
-            body = json.loads(self.rfile.read(self.length(512 * 1024)))
+            body = json.loads(self.rfile.read(self.length(4 * 1024 * 1024)))
             with closing(connect(path)) as db:
                 db.execute('BEGIN')
                 prepared = agent.prepare(db, project, body)

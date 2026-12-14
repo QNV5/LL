@@ -39,8 +39,10 @@ def open_text(connection, payload, *, timeout=60):
         raise Error(503, '无法连接文本接口，请稍后重试') from exc
 
 
-def complete(text, instructions, *, history=(), schema=None, max_tokens=1600):
-    connection = provider()
+def complete(text, instructions, *, history=(), schema=None, max_tokens=1600, connection=None):
+    # A chat and its remote compression requests share the same provider snapshot.
+    bounded = connection is not None
+    connection = connection or provider()
     config = connection[0]
     chat = config['format'] == 'chat'
     messages = [*history, {'role': 'user', 'content': text}]
@@ -49,6 +51,8 @@ def complete(text, instructions, *, history=(), schema=None, max_tokens=1600):
             instructions += ' 返回符合以下 JSON Schema 的 JSON 对象。' + json.dumps(schema, ensure_ascii=False)
         payload = {'model': config['model'], 'stream': False,
                    'messages': [{'role': 'system', 'content': instructions}, *messages]}
+        if bounded:
+            payload['max_completion_tokens'] = max_tokens
     else:
         payload = {'model': config['model'], 'store': False, 'max_output_tokens': max_tokens,
                    'input': messages if history else text, 'instructions': instructions}

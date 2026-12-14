@@ -24,20 +24,25 @@ function session(project, mode) {
   if (mode !== 'ask') project += ':' + mode;
   if (!sessions.has(project)) {
     const key = `archive-agent:${project}`;
-    let turns = [];
+    let turns = [], summaries = new Map();
     try {
       const saved = JSON.parse(sessionStorage.getItem(key));
-      if (Array.isArray(saved)) turns = saved;
+      if (Array.isArray(saved)) turns = saved; // Original, pre-compression session format.
+      else if (Array.isArray(saved?.turns)) {
+        summaries = new Map(saved.summaries);
+        turns = saved.turns;
+      }
     } catch {}
-    sessions.set(project, { key, turns, skills: [], draft: '', pending: null, error: '', setup: { ...turns.at(-1)?.setup } });
+    sessions.set(project, { key, turns, summaries, skills: [], draft: '', pending: null, error: '', setup: { ...turns.at(-1)?.setup } });
   }
   return sessions.get(project);
 }
 
 function save(chat) {
-  chat.turns = chat.turns.slice(-30);
+  // Keep the last 30 originals for display, plus any older turns still needed by the model.
+  chat.turns = chat.turns.filter((t, index) => !t.covered || index >= chat.turns.length - 30);
   try {
-    if (chat.turns.length) sessionStorage.setItem(chat.key, JSON.stringify(chat.turns));
+    if (chat.turns.length) sessionStorage.setItem(chat.key, JSON.stringify({ turns: chat.turns, summaries: [...chat.summaries] }));
     else sessionStorage.removeItem(chat.key);
   } catch { notify('浏览器无法保存对话，刷新后可能丢失记录'); }
 }
@@ -105,6 +110,7 @@ export async function agentPage() {
   const focused = state.id && ['characters', 'stories'].includes(kind);
   const query = focused ? `?kind=${kind}&id=${seg(state.id)}` : '';
   const data = await api(pathFor('/agent' + query));
+  if (!data.context_window) return heading('对话') + '<p>请重启莲怜档案以加载新版对话功能。</p>';
   const { configured, model, focus } = data;
   chat.data = data;
   const missing = focused && !focus;
@@ -124,7 +130,7 @@ export async function agentPage() {
         <div class="actions chat-attachments"></div>
         <textarea aria-label="提问" name="message" maxlength="4000" rows="3" ${mode === 'ask' ? 'required' : ''}></textarea>
         <p class="agent-error" role="alert"></p>
-        <div class="agent-bar"><small>模型将收到本轮资料、选中的扩展和最近最多 6 轮对话。记录仅保留在当前标签页。</small>
+        <div class="agent-bar"><small>对话上下文 ${data.context_window.toLocaleString()} tokens · ${data.compress_at}% 自动远程压缩。模型会收到历史、本轮资料和选中的扩展。</small>
           <button type="button" id="pause-round" hidden>本次发言后暂停</button><button class="primary" type="submit">发送</button></div>
       </div>
     </form>`;
@@ -202,17 +208,30 @@ function turnView(turn, index, mode) {
   const draft = mode === 'write' && !state.project.archived && reply;
   return `<article>${message(turn.author || '我', question, true)}
     ${turn.extras ? `<small>${esc(turn.extras)}</small>` : ''}
+    ${turn.compressed ? `<p class="muted">已远程压缩 ${esc(turn.compressed)} 轮较早对话。</p>` : ''}
     ${turns ? turns.map(t => message(t.name, t.content)).join('') : reply ? message(mode === 'write' ? '剧情草稿' : '档案助手', reply) : ''}
     ${draft ? `<div class="actions"><button type="button" data-new="${index}">另存为新剧情</button>
       ${setup.story_id ? `<button type="button" data-update="${index}">编辑并更新原剧情</button>` : ''}</div>` : ''}
-    ${mode === 'ask' && sources?.length === 0 ? '<small>本轮未检索到相关档案条目</small>' : sources ? references(sources) : ''}</article>`;
+    ${mode === 'ask' && sources?.length === 0 ? '<small>本轮未检索到相关档案条目</small>' : sources ? references(sources) : ''}
+    ${turn.usage ? `<small class="muted">本次请求估算输入 ${esc(turn.usage.input_tokens.toLocaleString())} / ${esc(turn.usage.window.toLocaleString())} tokens</small>` : ''}</article>`;
 }
 
-function historyOf(turns, current) {
-  return turns.filter(t => t.setup?.story_id === current.setup.story_id).slice(-6).flatMap(t => [
+async function requestTurn(endpoint, payload, chat, current) {
+  const scene = current.setup.story_id || '';
+  const active = chat.turns.filter(t => !t.covered && (t.setup?.story_id || '') === scene);
+  const history = active.flatMap(t => [
     { role: 'user', content: (t.author && t.author !== '我' ? `${t.author}：${t.question}` : t.question).slice(0, 4000) },
     { role: 'assistant', content: t.reply },
   ]);
+  const { context, ...answer } = await api(endpoint, 'POST', { ...payload, history, summary: chat.summaries.get(scene) });
+  // Only advance the summary once both the compression and the answer have succeeded.
+  if (context.summary) {
+    chat.summaries.set(scene, context.summary);
+    for (const t of active.slice(0, context.compressed_rounds)) t.covered = true;
+    current.compressed = (current.compressed || 0) + context.compressed_rounds;
+  }
+  current.usage = { input_tokens: context.input_tokens, window: context.window };
+  return answer;
 }
 
 export function wireAgent() {
@@ -236,7 +255,8 @@ export function wireAgent() {
 
   function draw() {
     if (!form.isConnected) return;
-    log.innerHTML = chat.turns.map((turn, i) => turnView(turn, i, mode)).join('') + (chat.pending ?
+    const start = Math.max(0, chat.turns.length - 30);
+    log.innerHTML = chat.turns.slice(start).map((turn, i) => turnView(turn, start + i, mode)).join('') + (chat.pending ?
       `${turnView(chat.pending, -1, mode)}<p class="muted">${esc(chat.progress || '正在查阅档案并生成回答…')}</p>` : '');
     if (!log.children.length) log.innerHTML = welcome(mode, focus);
     log.scrollTop = log.scrollHeight;
@@ -316,6 +336,7 @@ export function wireAgent() {
   clear.onclick = () => {
     if (!confirm('清空当前标签页中本项目的本模式对话？')) return;
     chat.turns = [];
+    chat.summaries.clear();
     chat.error = '';
     save(chat);
     draw();
@@ -354,7 +375,7 @@ export function wireAgent() {
           chat.progress = `${speaker ? roleName(speaker) : '旁白'} 正在回应 · ${i + 1} / ${speakers.length}`;
         }
         redraw();
-        const result = await api(endpoint, 'POST', { ...payload, history: historyOf(chat.turns, turn) });
+        const result = await requestTurn(endpoint, payload, chat, turn);
         if (sim) {
           turn.turns = [...(turn.turns || []), ...result.turns];
           turn.reply = turn.turns.map(t => `${t.name}：${t.content}`).join('\n\n');
