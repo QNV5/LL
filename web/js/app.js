@@ -1,3 +1,4 @@
+import { agentPage, bindAgent, wireAgent } from './agent.js';
 import { bindModelPicker, modelPickerFields } from './ai-model-picker.js';
 import { showCanvasFrame } from './canvas-frame.js';
 import {timelinePage, bindTimeline} from './timeline.js';
@@ -76,6 +77,7 @@ const navs = {
   timeline: ["◷", "世界时间线"],
   relations: ["⌘", "图谱"],
   suggestions: ["✧", "分析"],
+  agent: ["✦", "Agent 对话"],
   search: ["⌕", "检索"],
   trash: ["▢", "回收站"],
   settings: ["⚙", "设置"],
@@ -263,7 +265,7 @@ function sidebar() {
   const s = $("#side");
   const groups = [
     ["创作资料", ["characters", "stories", "timeline", "assets", "canvas"]],
-    ["分析与检索", ["relations", "suggestions", "search"]],
+    ["分析与检索", ["agent", "relations", "suggestions", "search"]],
     ["项目管理", ["settings", "trash"]],
   ];
   const navigation = groups.map(([label, keys]) => {
@@ -333,7 +335,7 @@ export async function refresh() {
     }
     if (canvasOwner) return;
     let rows = [[], [], []];
-    if (p)
+    if (p && state.area !== "agent")
       rows = await Promise.all(
         ["/characters", "/stories", "/assets"].map((x) => projectAPI(x)),
       );
@@ -373,6 +375,7 @@ function searchBar(hint, extras = "") {
   return `<form class="toolbar" id="filters"><label class="filter-field filter-query"><span>关键词</span><input type="search" name="query" aria-label="关键词" placeholder="${esc(hint)}" value="${esc(state.query)}"></label>${extras}<button type="submit">筛选</button></form>`;
 }
 function wireView() {
+  wireAgent();
   wireCharacterFilters($("#main"));
   const f = $("#filters");
   if (f)
@@ -506,7 +509,7 @@ async function characterPage() {
   const bar =
     heading(
       displayName(c),
-      btn("返回角色列表", "nav", "characters") +
+      btn("返回角色列表", "nav", "characters") + btn("询问 Agent", "agent-character", c.id) +
         (editAllowed()
           ? btn("编辑角色", "edit-char", c.id, "primary") + btn("AI 角色插画", "illustrate-char", c.id) +
             btn("移至回收站", "delete-char", c.id, "danger")
@@ -637,7 +640,7 @@ async function storyPage() {
     ? (editAllowed() ? '<p>将本版剧情正文发送至已配置的 AI 接口，识别地点并提取原文引句。</p>' + btn('分析文中地点', 'analyze-locations', s.id) : '<p>本版尚无地点分析。</p>')
     : places.locations.length ? `<ul>${places.locations.map(place => `<li><strong>${esc(place.name)}</strong><blockquote>${esc(place.quote)}</blockquote></li>`).join('')}</ul>` : '<p>本版正文未识别出地点。</p>'}</section>`;
   const controls =
-    btn("返回剧情列表", "nav", "stories") +
+    btn("返回剧情列表", "nav", "stories") + btn("询问 Agent", "agent-story", s.id) +
     (editAllowed()
       ? btn("编辑剧情", "edit-story", s.id, "primary") + btn("AI 剧情插画", "illustrate-story", s.id) +
         (state.project.ai_mode !== "off" ? btn("根据本篇分析关系", "analyze-story", s.id) : "") +
@@ -1153,7 +1156,7 @@ register("delete-project", () => {
 register("ai-settings", async () => {
   const config = await api("/ai-settings");
   modal("配置 AI 接口",
-    '<p>此接口供本机已启用 AI 分析的项目共用。请填写所选协议的服务基础地址。</p>' +
+    '<p>此接口供本机所有项目的 Agent 对话、文本分析与提示词润色共用。请填写所选协议的服务基础地址。</p>' +
     select("format", "接口格式", {responses:"OpenAI Responses",chat:"Chat Completions 兼容（含本地服务）"}, config.format || "responses") +
     field("base_url", "接口地址", config.base_url, "url", 'required') +
     field("model", "模型名称", config.model, "text", 'required') +
@@ -1246,7 +1249,7 @@ async function aiSettingsPanel() {
   })]);
   const model = config => config.configured ? `已配置 · ${esc(config.model)}` : '尚未配置';
   return `<section class="panel"><h2>AI 接口</h2><p class="muted">文本和生图接口供本机项目共用。</p>
-    <div class="settings-row"><div><h3>文本分析与提示词润色</h3><p class="muted">${model(text)}</p></div>${btn('配置文本接口', 'ai-settings')}</div>
+    <div class="settings-row"><div><h3>Agent 对话、文本分析与提示词润色</h3><p class="muted">${model(text)}</p></div>${btn('配置文本接口', 'ai-settings')}</div>
     <div class="settings-row"><div><h3>AI 生图</h3><p class="muted">${image ? model(image) : '当前后台缺少生图接口，请关闭旧的莲怜档案进程并重新启动。'}</p></div>
       ${image ? btn('配置生图接口', 'image-settings') : ''}</div></section>`;
 }
@@ -1337,6 +1340,7 @@ async function settingsPage() {
         ${p.description ? `<p class="prose">${esc(p.description)}</p>` : ''}
         ${editAllowed() ? btn("编辑项目", "edit-project", "", "primary") : ''}</section>
       <section class="panel"><h2>项目 AI 功能</h2>
+        <div class="actions">${btn('Agent 对话', 'nav', 'agent')}${btn('MCP 接入', 'agent-mcp')}</div>
         <dl class="settings-details"><dt>关系分析</dt><dd>${esc(labels.ai[p.ai_mode])}</dd>
           <dt>剧情差异总结</dt><dd>${p.diff_ai_enabled ? '已开启' : '已关闭'}</dd></dl>
         ${editAllowed() ? `<div class="actions">${btn('选择项目分析模式', 'edit-project')}${btn(p.diff_ai_enabled ? '关闭 AI 差异总结' : '开启 AI 差异总结', 'toggle-diff-ai')}</div>` : ''}</section>
@@ -1354,12 +1358,14 @@ const views = {
   assets: mediaPage,
   relations: relationPage,
   suggestions: suggestionReview,
+  agent: agentPage,
   search: searchPage,
   trash: trashPage,
   settings: settingsPage,
 };
 register("edit-relation", relationEditor);
 register("reanalyze", reanalyze);
+bindAgent();
 bindRelationActions();
 bindIllustrations();
 bindTimeline();

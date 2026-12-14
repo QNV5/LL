@@ -106,12 +106,13 @@ def settings():
     return _effective(_load())[0]
 
 
-def credentials():
+def provider():
+    """Resolve settings, endpoint and key from one consistent snapshot."""
     result, key = _effective(_load())
     if not result['configured']:
         raise ValueError('请在程序设置中配置 AI 接口和密钥')
     suffix = {'responses':'/responses', 'chat':'/chat/completions'}.get(result['format'], '')
-    return result['base_url'] + suffix, result['model'], key
+    return result, result['base_url'] + suffix, key
 
 
 def apply_reasoning(payload, config):

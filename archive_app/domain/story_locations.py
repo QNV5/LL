@@ -4,7 +4,7 @@ import re
 
 from archive_app.domain import core
 from archive_app.common import Error
-from archive_app.ai.story_diff_summary import request_summary
+from archive_app.ai.text import request_summary
 
 
 def init(db):

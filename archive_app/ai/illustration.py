@@ -8,17 +8,13 @@ from contextlib import closing
 from http.client import IncompleteRead, RemoteDisconnected
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, HTTPRedirectHandler, build_opener
+from urllib.request import Request, build_opener
 
 from archive_app.ai import ai_config
+from archive_app.ai.text import NoRedirect
 from archive_app.domain import core
 from archive_app.storage import media
 from archive_app.common import Error
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
 
 
 def multipart(fields, refs):
@@ -34,13 +30,14 @@ def multipart(fields, refs):
 
 def render(prompt, refs, options=None, expected_model=None):
     try:
-        base, model, key = ai_config.credentials()
+        config, base, key = ai_config.provider()
+        model = config['model']
     except ValueError as exc:
         raise Error(409, '请先在程序设置中配置生图接口') from exc
     if expected_model is not None and expected_model != model:
         raise Error(409, '生图模型配置已变更，请刷新画布')
     options = options or {}
-    fmt = ai_config.settings()['format']
+    fmt = config['format']
     headers = {'Authorization': 'Bearer ' + key} if key else {}
     content_type = 'application/json'
     body = None

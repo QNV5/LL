@@ -27,6 +27,7 @@ FIELDS = {"characters": CHAR, "stories": STORY}
 RELATION_TYPES = {'friend':'朋友', 'relative':'亲属', 'enemy':'敌对', 'romantic_partner':'恋人',
          'ally':'同伴', 'rival':'竞争', 'mentor_of':'指导', 'protects':'守护',
          'crush_on':'暗恋', 'commands':'指挥', 'employs':'雇佣', 'trusts':'信任'}
+SYMMETRIC_RELATIONS = frozenset({'friend', 'relative', 'enemy', 'romantic_partner', 'ally', 'rival'})
 OPTION_LABELS = {
     'relation_type': RELATION_TYPES,
     'role_kind': {'undetermined':'未定', 'protagonist':'主要角色', 'supporting':'配角', 'antagonist':'反派'},

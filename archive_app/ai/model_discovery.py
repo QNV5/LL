@@ -4,7 +4,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
 from archive_app.ai import ai_config
-from archive_app.ai.canvas_agent import NoRedirect
+from archive_app.ai.text import NoRedirect
 from archive_app.common import Error
 
 
