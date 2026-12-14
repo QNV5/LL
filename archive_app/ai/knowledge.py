@@ -41,7 +41,7 @@ def _rows(db, project, kind, record_id):
             (SELECT group_concat(c.name,'、') FROM story_characters sc JOIN characters c
             ON c.project_id=sc.project_id AND c.id=sc.character_id AND c.deleted_at IS NULL
             WHERE sc.project_id=r.project_id AND sc.story_id=r.id) AS cast_names FROM stories r'''
-        visible, order = 'r.deleted_at IS NULL', 'r.sort_order'
+        visible, order = 'r.deleted_at IS NULL', 'r.sort_order,r.updated_at DESC'
     elif kind == 'relationships':
         sql = '''SELECT r.id,r.revision,a.name AS source,b.name AS target,r.type,r.description,
             r.strength,r.temporal_status FROM relationships r

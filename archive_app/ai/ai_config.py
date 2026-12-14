@@ -34,15 +34,15 @@ def for_database(database, image=False):
         _image.reset(mode)
 
 
-def _base(value):
+def validate_url(value):
     if not isinstance(value, str) or not value or len(value) > 2048 or any(ord(c) < 33 or ord(c) > 126 or c == '\\' for c in value):
-        raise Error(400, '请填写有效的模型接口地址')
+        raise Error(400, '请填写有效的接口地址')
     try:
         url = urlsplit(value)
         host = url.hostname
         port = url.port
     except ValueError:
-        raise Error(400, '模型接口地址格式有误') from None
+        raise Error(400, '接口地址格式有误') from None
     if not host or url.username is not None or url.password is not None or '?' in value or '#' in value:
         raise Error(400, '地址不能包含凭据、查询参数或片段')
     try:
@@ -51,7 +51,11 @@ def _base(value):
         local = host == 'localhost'
     if url.scheme != 'https' and not (local and url.scheme == 'http'):
         raise Error(400, '远程接口需要 HTTPS，本机回环地址也支持 HTTP')
-    return value.rstrip('/').removesuffix('/responses').rstrip('/')
+    return value
+
+
+def _base(value):
+    return validate_url(value).rstrip('/').removesuffix('/responses').rstrip('/')
 
 
 def _model(value):

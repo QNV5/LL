@@ -1,10 +1,27 @@
-import { api, btn, esc, go, heading, modal, notify, pathFor, register, seg, state } from './app.js';
+import { bindAddons, manageMcp } from './chat-addons.js';
+import { api, displayName, editStory, options, btn, esc, go, heading, modal, notify, pathFor, register, seg, state } from './app.js';
 
 const sessions = new Map();
 const names = { characters: '角色', stories: '剧情', relationships: '关系', timeline: '时间线' };
 const routes = { characters: 'char', stories: 'story', relationships: 'nav', timeline: 'nav' };
 
-function session(project) {
+const modes = { ask: '档案问答', simulate: '剧情模拟', write: '剧情创作' };
+const markdown = window.markdownit({ html: false, breaks: true }).disable('image');
+markdown.validateLink = url => /^https?:\/\//i.test(url);
+markdown.renderer.rules.table_open = () => '<div class="chat-table"><table>';
+markdown.renderer.rules.table_close = () => '</table></div>';
+markdown.renderer.rules.link_open = (tokens, index, opts, env, self) => {
+  tokens[index].attrSet('target', '_blank');
+  tokens[index].attrSet('rel', 'noopener noreferrer');
+  return self.renderToken(tokens, index, opts);
+};
+function render(text) {
+  const wrapper = /^(`{3,}|~{3,})(?:markdown|md)[ \t]*\r?\n([\s\S]*)\r?\n\1$/i.exec(text.trim());
+  return markdown.render(wrapper ? wrapper[2] : text);
+}
+
+function session(project, mode) {
+  if (mode !== 'ask') project += ':' + mode;
   if (!sessions.has(project)) {
     const key = `archive-agent:${project}`;
     let turns = [];
@@ -12,7 +29,7 @@ function session(project) {
       const saved = JSON.parse(sessionStorage.getItem(key));
       if (Array.isArray(saved)) turns = saved;
     } catch {}
-    sessions.set(project, { key, turns, draft: '', pending: '', error: '' });
+    sessions.set(project, { key, turns, skills: [], draft: '', pending: null, error: '', setup: { ...turns.at(-1)?.setup } });
   }
   return sessions.get(project);
 }
@@ -26,6 +43,15 @@ function save(chat) {
 }
 
 export function bindAgent() {
+  bindAddons();
+  register('agent-mode', mode => {
+    if (mode !== 'ask' && state.id && ['characters', 'stories'].includes(state.tab)) {
+      const setup = session(state.project.id, mode).setup;
+      if (state.tab === 'stories') setup.story_id = state.id;
+      else setup.character_ids = [state.id];
+    }
+    go('agent', '', mode);
+  });
   register('agent-character', id => go('agent', id, 'characters'));
   register('agent-story', id => go('agent', id, 'stories'));
   register('agent-mcp', async () => {
@@ -51,34 +77,65 @@ export function bindAgent() {
   });
 }
 
+function sceneFields(mode, data, setup) {
+  if (mode === 'ask') return '';
+  const sim = mode === 'simulate';
+  const story = Object.fromEntries(data.stories.map(s => [s.id, `${s.sort_order} · ${s.name}`]));
+  const cast = data.characters.map(c => `<option value="${esc(c.id)}" ${setup.character_ids?.includes(c.id) ? 'selected' : ''}>${esc(displayName(c))}</option>`).join('');
+  return `<div class="scene-fields">
+    <label class="field">${sim ? '出场角色 · 必选' : '重点角色'}<select multiple data-character-select name="character_ids">${cast}</select></label>
+    <label class="field">${sim ? '场景剧情' : '目标剧情'}<select name="story_id" data-character-select>
+      ${options({ '': sim ? '自由场景' : '不选剧情 · 续写', ...story }, setup.story_id)}</select></label>
+    ${sim ? `<label class="field">玩家代入<select name="player_id"></select></label>
+      <label class="field">本轮输入<select name="voice"></select></label>
+      <label class="field">下一步<select name="speaker_id"></select></label>` :
+      '<label class="field">创作方式<select name="operation"></select></label>'}
+    <small class="scene-hint"></small></div>`;
+}
+
+function skillChoices(skills, active = []) {
+  return skills.map(s => `<label title="${esc(s.description)}"><input type="checkbox" name="skills" value="${esc(s.id)}" ${active.includes(s.id) ? 'checked' : ''}> ${esc(s.name)}</label>`).join('');
+}
+
 export async function agentPage() {
   const project = state.project;
   const kind = state.tab;
+  const mode = Object.hasOwn(modes, kind) ? kind : 'ask';
+  const chat = session(project.id, mode);
   const focused = state.id && ['characters', 'stories'].includes(kind);
   const query = focused ? `?kind=${kind}&id=${seg(state.id)}` : '';
-  const { configured, model, focus } = await api(pathFor('/agent' + query));
+  const data = await api(pathFor('/agent' + query));
+  const { configured, model, focus } = data;
+  chat.data = data;
   const missing = focused && !focus;
-  return heading('Agent 对话', btn('MCP 接入', 'agent-mcp') + '<button id="clear-agent" type="button">清空对话</button>') + `
-    <section class="panel agent-panel" aria-label="项目对话">
-      <div class="agent-bar"><strong>${esc(project.name)} · 项目知识库</strong>
+  const tabs = Object.entries(modes).map(([id, title]) => btn(title, 'agent-mode', id, mode === id ? 'selected' : '')).join('');
+  return heading('对话', btn('对外提供 MCP', 'agent-mcp') + '<button id="clear-agent" type="button">清空对话</button>') + `
+    <form class="panel agent-panel" data-mode="${mode}" data-ready="${configured && !missing}">
+      <div class="agent-bar"><div class="tabs" aria-label="对话方式">${tabs}</div>
         ${configured ? `<small>${esc(model)}</small>` : btn('配置文本接口', 'ai-settings', '', 'primary')}</div>
+      ${sceneFields(mode, data, chat.setup)}
       <div class="agent-log" role="log" aria-label="对话记录" aria-live="polite" tabindex="0"></div>
-      <form class="agent-composer" data-configured="${configured && !missing}">
+      <div class="agent-composer">
         ${focused ? `<div class="actions agent-focus">${missing ? '所选资料已不可用，请移除后再提问。' : `优先参考${names[kind]} · ${esc(focus)}`} ${btn('移除', 'nav', 'agent')}</div>` : ''}
-        <textarea aria-label="提问" name="message" maxlength="4000" rows="3" required placeholder="${configured ? '向当前项目提问，Ctrl / ⌘ + Enter 发送' : '请先配置文本接口，再开始对话'}"></textarea>
+        <div class="actions agent-tools">
+          <input type="file" name="document" accept=".md,.markdown,.txt" hidden>
+          <button type="button" id="chat-document">添加文档</button><button type="button" id="chat-mcp">MCP 工具</button>
+          ${btn('管理 Skill', 'external-skills')}<div class="actions chat-skills">${skillChoices(data.skills, chat.skills)}</div></div>
+        <div class="actions chat-attachments"></div>
+        <textarea aria-label="提问" name="message" maxlength="4000" rows="3" ${mode === 'ask' ? 'required' : ''}></textarea>
         <p class="agent-error" role="alert"></p>
-        <div class="agent-bar"><small>发送时，文本模型将收到问题、最近最多 6 轮对话、项目简介和检索片段。记录仅保留在当前标签页。</small>
-          <button class="primary" type="submit">发送</button></div>
-      </form>
-    </section>`;
+        <div class="agent-bar"><small>模型将收到本轮资料、选中的扩展和最近最多 6 轮对话。记录仅保留在当前标签页。</small>
+          <button type="button" id="pause-round" hidden>本次发言后暂停</button><button class="primary" type="submit">发送</button></div>
+      </div>
+    </form>`;
 }
 
-function message(author, content) {
-  return `<div class="agent-message ${author === '我' ? 'mine' : ''}"><strong>${author}</strong><p class="prose">${esc(content)}</p></div>`;
+function message(author, content, mine = false) {
+  return `<div class="agent-message ${mine ? 'mine' : ''}"><strong>${esc(author)}</strong><div class="chat-markdown">${render(content)}</div></div>`;
 }
 
 function references(sources) {
-  if (!sources.length) return '<small>本轮未检索到相关资料</small>';
+  if (!sources.length) return '';
   return `<div class="agent-sources actions"><small>本轮参考</small>${sources.map((source, index) => {
     const action = routes[source.kind];
     const id = action === 'nav' ? (source.kind === 'timeline' ? 'timeline' : 'relations') : source.id;
@@ -86,37 +143,152 @@ function references(sources) {
   }).join('')}</div>`;
 }
 
+function sceneSetup(form, chat, mode) {
+  const f = form.elements;
+  const { characters, stories } = chat.data;
+  const hint = form.querySelector('.scene-hint');
+  const setup = chat.setup;
+  function update() {
+    const selected = new Set(Array.from(f.character_ids.selectedOptions, o => o.value));
+    const cast = characters.filter(c => selected.has(c.id));
+    const story = f.story_id.value;
+    setup.character_ids = cast.map(c => c.id);
+    setup.story_id = story || null;
+    if (mode === 'write') {
+      f.operation.innerHTML = options(story ? { expand: '扩写', rewrite: '重写' } : { continue: '续写' }, f.operation.value || setup.operation);
+      f.operation.disabled = !story;
+      setup.operation = f.operation.value;
+      const index = stories.findIndex(s => s.id === story);
+      const refs = story ? stories.slice(Math.max(0, index - 2), index + 3) : stories.slice(-3);
+      hint.textContent = refs.length ? '自动参考 · ' + refs.map(s => s.name).join(' / ') : '还没有剧情，将从开篇写起。';
+    } else {
+      const roles = Object.fromEntries(cast.map(c => [c.id, displayName(c)]));
+      f.player_id.innerHTML = options({ '': '旁观 / 导演', ...roles }, setup.player_id);
+      const player = setup.player_id = f.player_id.value || null;
+      f.voice.innerHTML = options({ ...(player ? { player: '代入角色发言' } : {}), director: '干预整个场景',
+        ...Object.fromEntries(cast.map(c => [c.id, '干预 · ' + displayName(c)])) }, setup.voice);
+      delete roles[player];
+      f.speaker_id.innerHTML = options({ '': player && cast.length === 1 ? '旁白回应' : '依次回应一轮', ...roles }, setup.speaker_id);
+      setup.speaker_id = f.speaker_id.value || null;
+      setup.voice = f.voice.value;
+      hint.textContent = cast.length ? '每位 AI 角色独立回应。可随时切换代入或干预，留空发送可继续剧情。' : '请选择 1 至 6 个角色，可选一段剧情作为场景。';
+    }
+  }
+  if (mode !== 'ask') {
+    update();
+    form.querySelector('.scene-fields').onchange = event => {
+      const field = event.target;
+      if (field === f.player_id) setup.voice = field.value ? 'player' : 'director';
+      if (['player_id', 'voice', 'speaker_id'].includes(field.name)) setup[field.name] = field.value;
+      update();
+      form.dispatchEvent(new Event('scene-change'));
+    };
+  }
+}
+
+function welcome(mode, focus) {
+  const [title, help, examples] = mode === 'simulate' ? ['这场戏从哪里开始？', '选好出场角色后，写下场景、台词或希望发生的变化。',
+    ['从两人重逢的那一刻开始', '突然传来敲门声', '让角色继续回应']] : mode === 'write' ?
+    ['接下来写什么？', '指定剧情可重写或扩写。留空则从最后一篇续写，草稿需确认后才会保存。',
+      ['保留原有视角，增加环境细节', '强化人物动机和对话', '在结尾留下悬念']] :
+    ['想了解哪段故事？', '可以直接提到角色名、地点或剧情标题，回答下方会列出参考资料。',
+      focus ? ['概括这份资料的关键设定', '有哪些值得继续展开的线索？'] : ['整理项目中的主要角色', '梳理已有的角色关系', '概括时间线中的关键事件']];
+  return `<div class="agent-welcome"><h2>${title}</h2><p class="muted">${help}</p>
+    <div class="actions">${examples.map(text => `<button type="button">${text}</button>`).join('')}</div></div>`;
+}
+
+function turnView(turn, index, mode) {
+  const { question, reply, sources, turns, setup } = turn;
+  const draft = mode === 'write' && !state.project.archived && reply;
+  return `<article>${message(turn.author || '我', question, true)}
+    ${turn.extras ? `<small>${esc(turn.extras)}</small>` : ''}
+    ${turns ? turns.map(t => message(t.name, t.content)).join('') : reply ? message(mode === 'write' ? '剧情草稿' : '档案助手', reply) : ''}
+    ${draft ? `<div class="actions"><button type="button" data-new="${index}">另存为新剧情</button>
+      ${setup.story_id ? `<button type="button" data-update="${index}">编辑并更新原剧情</button>` : ''}</div>` : ''}
+    ${mode === 'ask' && sources?.length === 0 ? '<small>本轮未检索到相关档案条目</small>' : sources ? references(sources) : ''}</article>`;
+}
+
+function historyOf(turns, current) {
+  return turns.filter(t => t.setup?.story_id === current.setup.story_id).slice(-6).flatMap(t => [
+    { role: 'user', content: (t.author && t.author !== '我' ? `${t.author}：${t.question}` : t.question).slice(0, 4000) },
+    { role: 'assistant', content: t.reply },
+  ]);
+}
+
 export function wireAgent() {
-  const form = document.querySelector('.agent-composer');
+  const form = document.querySelector('form.agent-panel');
   if (!form) return;
   const projectId = state.project.id;
-  const chat = session(projectId);
+  const mode = form.dataset.mode;
+  const chat = session(projectId, mode);
   const endpoint = pathFor('/agent');
+  const skillsEndpoint = pathFor('/skills');
   const focus = form.querySelector('.agent-focus') ? { kind: state.tab, id: state.id } : null;
-  const log = document.querySelector('.agent-log');
+  const log = form.querySelector('.agent-log');
   const clear = document.querySelector('#clear-agent');
   const input = form.elements.message;
   const send = form.querySelector('[type=submit]');
-  const examples = focus ? ['概括这份资料的关键设定', '有哪些值得继续展开的线索？'] :
-    ['整理项目中的主要角色', '梳理已有的角色关系', '概括时间线中的关键事件'];
+  const pause = form.querySelector('#pause-round');
+  const sim = mode === 'simulate';
+  const setup = chat.setup;
+  const roleName = id => displayName(chat.data.characters.find(c => c.id === id));
+  sceneSetup(form, chat, mode);
 
   function draw() {
     if (!form.isConnected) return;
-    log.innerHTML = chat.turns.map(turn => `<article>${message('我', turn.question)}${message('Agent', turn.reply)}${references(turn.sources)}</article>`).join('') +
-      (chat.pending ? `${message('我', chat.pending)}<p class="muted">正在查阅档案并生成回答…</p>` : '');
-    if (!log.children.length) {
-      log.innerHTML = `<div class="agent-welcome"><h2>想了解哪段故事？</h2><p class="muted">可以直接提到角色名、地点或剧情标题，回答下方会列出参考资料。</p>
-        <div class="actions">${examples.map(text => `<button type="button">${text}</button>`).join('')}</div></div>`;
-    }
+    log.innerHTML = chat.turns.map((turn, i) => turnView(turn, i, mode)).join('') + (chat.pending ?
+      `${turnView(chat.pending, -1, mode)}<p class="muted">${esc(chat.progress || '正在查阅档案并生成回答…')}</p>` : '');
+    if (!log.children.length) log.innerHTML = welcome(mode, focus);
     log.scrollTop = log.scrollHeight;
     input.value = chat.draft;
     input.disabled = !!chat.pending;
+    input.placeholder = form.dataset.ready !== 'true' ? '请先配置文本接口或移除失效资料' :
+      { ask: '向当前项目提问，Ctrl / ⌘ + Enter 发送', simulate: setup.voice === 'player' ? '写下你的台词和动作…' : '补充情景、角色动作或导演指令…',
+        write: '描述写作要求、视角和篇幅，或直接生成草稿…' }[mode];
     clear.disabled = !!chat.pending || !chat.turns.length;
-    send.disabled = !!chat.pending || form.dataset.configured !== 'true';
-    send.textContent = chat.pending ? '生成中…' : '发送';
+    pause.hidden = !chat.canPause;
+    pause.disabled = !!chat.paused;
+    send.disabled = !!chat.pending || form.dataset.ready !== 'true' || (sim && !setup.character_ids.length);
+    send.textContent = chat.pending ? '生成中…' : mode === 'write' ? '生成草稿' : sim ? '推进剧情' : '发送';
     form.querySelector('.agent-error').textContent = chat.error;
+    form.querySelector('.chat-attachments').innerHTML = ['attachment', 'tool_result'].filter(key => chat[key]).map(key =>
+      `<button type="button" title="预览" data-preview="${key}">${esc(chat[key].name)}</button><button type="button" data-drop="${key}">移除</button>`).join('');
+    form.querySelectorAll('.agent-tools button,.chat-attachments button,.agent-tools input').forEach(b => { b.disabled = !!chat.pending; });
   }
   form.addEventListener('agent-update', draw);
+  form.addEventListener('scene-change', () => { if (chat.pending) chat.paused = true; draw(); });
+  form.querySelector('.chat-skills').onchange = () => { chat.skills = new FormData(form).getAll('skills'); };
+  form.addEventListener('skills-update', async () => {
+    try {
+      const skills = await api(skillsEndpoint);
+      if (!form.isConnected) return;
+      chat.skills = chat.skills.filter(id => skills.some(s => s.id === id));
+      form.querySelector('.chat-skills').innerHTML = skillChoices(skills, chat.skills);
+      chat.data.skills = skills;
+    } catch (error) { notify(error.message); }
+  });
+  form.querySelector('#chat-document').onclick = () => form.elements.document.click();
+  form.elements.document.onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      if (file.size > 96000 || !/\.(md|markdown|txt)$/i.test(file.name)) throw new Error('请选择最多 24000 字的 Markdown 或 TXT 文档');
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+      if (!text.trim() || text.length > 24000 || text.includes('\0')) throw new Error('文档内容应为 1 到 24000 字');
+      chat.attachment = { name: file.name, text };
+      draw();
+    } catch (error) { notify(error instanceof TypeError ? '请使用 UTF-8 编码的文档' : error.message); }
+  };
+  form.querySelector('#chat-mcp').onclick = () => manageMcp(result => {
+    chat.tool_result = result;
+    draw();
+  }).catch(error => notify(error.message));
+  form.querySelector('.chat-attachments').onclick = event => {
+    const { preview, drop } = event.target.dataset;
+    if (preview) modal(chat[preview].name, `<div class="chat-markdown">${render(chat[preview].text)}</div>`);
+    if (drop) { delete chat[drop]; draw(); }
+  };
   draw();
   input.oninput = () => { chat.draft = input.value; };
   input.onkeydown = event => {
@@ -125,43 +297,85 @@ export function wireAgent() {
       form.requestSubmit();
     }
   };
-  log.onclick = event => {
-    if (!event.target.matches('.agent-welcome button')) return;
-    chat.draft = input.value = event.target.textContent;
-    input.focus();
+  log.onclick = async event => {
+    if (event.target.matches('.agent-welcome button')) {
+      chat.draft = input.value = event.target.textContent;
+      input.focus();
+    }
+    const { new: create, update } = event.target.dataset;
+    if (create === undefined && update === undefined) return;
+    const turn = chat.turns[create ?? update];
+    const id = update === undefined ? '' : turn.setup.story_id;
+    const last = chat.data.stories.at(-1);
+    try {
+      await editStory(id, { content: turn.reply, cast: turn.setup.character_ids, characters: chat.data.characters,
+        order: last ? Math.min(last.sort_order + 1, 2147483647) : 0,
+        revision: turn.sources.find(s => s.id === id && s.kind === 'stories')?.revision });
+    } catch (error) { notify(error.message); }
   };
   clear.onclick = () => {
-    if (!confirm('清空当前标签页中本项目的对话记录？')) return;
+    if (!confirm('清空当前标签页中本项目的本模式对话？')) return;
     chat.turns = [];
     chat.error = '';
     save(chat);
     draw();
   };
+  pause.onclick = () => { chat.paused = true; pause.disabled = true; };
+  function redraw() {
+    if (form.isConnected) draw();
+    else if (state.project?.id === projectId) document.querySelector('.agent-panel')?.dispatchEvent(new Event('agent-update'));
+  }
   form.onsubmit = async event => {
     event.preventDefault();
-    const question = input.value.trim();
-    if (!question || send.disabled) return;
-    const history = chat.turns.slice(-6).flatMap(turn => [
-      { role: 'user', content: turn.question }, { role: 'assistant', content: turn.reply },
-    ]);
-    chat.pending = question;
-    chat.error = chat.draft = '';
-    draw();
+    if (send.disabled) return;
+    const question = input.value.trim() || (sim ? '继续推进当前场景。' : mode === 'write' ? '根据选定的剧情和角色创作正文。' : '');
+    if (!question) return;
+    const skills = new FormData(form).getAll('skills');
+    const { character_ids, story_id, operation, player_id, speaker_id, voice } = setup;
+    if (skills.length > 3 || character_ids?.length > 6) return notify('每轮最多选择 3 个 Skill 和 6 个角色');
+    const payload = { message: question, mode, skills, tool_result: chat.tool_result?.text, attachment: chat.attachment?.text };
+    if (mode === 'ask') payload.focus = focus;
+    else Object.assign(payload, { character_ids, story_id });
+    if (mode === 'write') payload.operation = operation;
+    if (sim) Object.assign(payload, { player_id, director: voice !== 'player', target_id: character_ids.includes(voice) ? voice : null });
+    const author = !sim ? '我' : voice === 'player' ? roleName(player_id) + ' · 我' : payload.target_id ? '干预 · ' + roleName(voice) : '导演';
+    const extras = [chat.attachment?.name, chat.tool_result?.name, ...chat.data.skills.filter(s => skills.includes(s.id)).map(s => s.name)].filter(Boolean).join(' · ');
+    const turn = chat.pending = { question, author, extras, setup: { ...setup } };
+    chat.error = chat.draft = chat.progress = '';
+    chat.paused = false;
+    const speakers = sim && !speaker_id ? character_ids.filter(id => id !== player_id) : [speaker_id];
+    if (!speakers.length) speakers.push(null);
     try {
-      const result = await api(endpoint, 'POST', { message: question, history, focus });
-      chat.turns.push({ question, ...result });
-      save(chat);
+      for (const [i, speaker] of speakers.entries()) {
+        chat.canPause = i + 1 < speakers.length;
+        if (sim) {
+          payload.speaker_id = speaker;
+          payload.earlier = (turn.turns || []).map((line, n) => ({ character_id: speakers[n], content: line.content }));
+          chat.progress = `${speaker ? roleName(speaker) : '旁白'} 正在回应 · ${i + 1} / ${speakers.length}`;
+        }
+        redraw();
+        const result = await api(endpoint, 'POST', { ...payload, history: historyOf(chat.turns, turn) });
+        if (sim) {
+          turn.turns = [...(turn.turns || []), ...result.turns];
+          turn.reply = turn.turns.map(t => `${t.name}：${t.content}`).join('\n\n');
+          turn.sources = result.sources;
+        } else Object.assign(turn, result);
+        if (chat.paused || !form.isConnected) break;
+      }
     } catch (error) {
       chat.error = error.message;
-      chat.draft = question;
+      if (!turn.reply) chat.draft = question;
     } finally {
-      chat.pending = '';
-      if (form.isConnected) {
-        draw();
-        input.focus();
-      } else if (state.project?.id === projectId) {
-        document.querySelector('.agent-composer')?.dispatchEvent(new Event('agent-update'));
+      if (turn.reply) {
+        chat.turns.push(turn);
+        save(chat);
+        delete chat.attachment;
+        delete chat.tool_result;
       }
+      chat.pending = null;
+      chat.canPause = false;
+      redraw();
+      if (form.isConnected) input.focus();
     }
   };
 }

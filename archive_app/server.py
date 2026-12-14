@@ -25,7 +25,7 @@ from archive_app.domain import core
 from archive_app.domain import timeline
 from archive_app.storage import backups
 from archive_app.ai import illustration
-from archive_app.ai import agent, ai_config, canvas_agent, knowledge, model_discovery, project_skill
+from archive_app.ai import agent, ai_config, canvas_agent, knowledge, mcp_client, model_discovery, project_skill, skill_import
 from archive_app.storage import canvas_storage, exchange, group_exchange
 from archive_app.storage import media
 from archive_app.domain import relations
@@ -79,6 +79,8 @@ def initialize(path):
         db.execute('PRAGMA journal_mode=WAL')
         core.init(db)
         project_skill.init(db)
+        skill_import.init(db)
+        mcp_client.init(db)
         timeline.init(db)
         media.init(db)
         relations.init(db)
@@ -191,6 +193,21 @@ class Handler(BaseHTTPRequestHandler):
                     db.execute('BEGIN')
                     name = project_skill.export(db, parts[1], query, archive)
                 return self.send_zip(archive, name)
+        if len(parts) == 3 and parts[0] == 'projects' and parts[2] == 'skills' and method == 'POST':
+            if self.headers.get_content_type() != 'application/octet-stream':
+                raise Error(415, '请上传 SKILL.md 或 ZIP')
+            parsed = skill_import.parse(self.rfile.read(self.length(skill_import.LIMIT)))
+            with closing(connect(self.server.db_path)) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                result = skill_import.store(db, parts[1], parsed)
+            return self.payload(200, result)
+        if len(parts) == 5 and parts[0] == 'projects' and parts[2] == 'mcp' and method == 'POST':
+            if self.headers.get_content_type() != 'application/json':
+                raise Error(415, '需要 JSON 请求')
+            body = json.loads(self.rfile.read(self.length(128 * 1024)))
+            with closing(connect(self.server.db_path)) as db:
+                url = mcp_client.get(db, parts[1], parts[3])
+            return self.payload(200, mcp_client.run(url, parts[4], body))
         if parts[0] == 'canvas-storage':
             with closing(connect(self.server.db_path)) as db, db:
                 return canvas_storage.dispatch(self, db, method, parts, query)
@@ -200,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
                 with closing(connect(path)) as db, ai_config.for_database(path):
                     core.get_project(db, project)
                     result = agent.settings(path, project)
+                    result.update(agent.choices(db, project))
+                    result['skills'] = skill_import.listing(db, project)
                     if 'kind' in query or 'id' in query:
                         result['focus'] = knowledge.focus_title(db, project, query.get('kind'), query.get('id'))
                     return self.payload(200, result)
@@ -393,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length)) if length else {}
                     if not isinstance(body,dict): raise Error(400,'请求必须是 JSON 对象')
                     db.execute('BEGIN IMMEDIATE')
-                for module in (timeline,group_relations,work_groups,media,relations,project_skill,core):
+                for module in (timeline,group_relations,work_groups,media,relations,project_skill,skill_import,mcp_client,core):
                     result=module.handle(db,method,parts,body)
                     if result is not NotImplemented: break
                 else: raise Error(404,'接口不存在')

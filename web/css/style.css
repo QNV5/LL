@@ -1288,8 +1288,8 @@ relationship-canvas details .actions { margin-top: 8px; }
 .agent-welcome .actions { justify-content: center; }
 .agent-welcome button { border-radius: 24px; }
 .agent-message { margin: 12px 0; overflow-wrap: anywhere; }
-.agent-message strong { color: var(--accent); font-size: 0.8rem; }
-.agent-message .prose { margin: 5px 0; line-height: 1.8; white-space: pre-wrap; }
+.agent-message > strong { color: var(--accent); font-size: 0.8rem; }
+
 .agent-message.mine { background: var(--pale); margin: 8px 0 20px auto; padding: 12px 18px; border-radius: 16px 16px 3px 16px; width: fit-content; max-width: 86%; }
 .agent-sources { margin-block: 12px 28px; }
 .agent-sources button { font-size: 0.8rem; overflow-wrap: anywhere; max-width: 100%; padding: 5px 9px; }
@@ -1305,4 +1305,42 @@ relationship-canvas details .actions { margin-top: 8px; }
   .agent-log { height: 42dvh; min-height: 240px; }
   .agent-welcome button { font-size: 0.8rem; }
   .agent-composer .agent-bar { align-items: flex-end; }
+}
+
+/* Conversation modes and bounded document previews. */
+.agent-panel, .agent-panel [class*="field"], .agent-panel .tabs { min-width: 0; }
+.agent-panel .tabs { padding: 0; margin: 0; border: 0; }
+.agent-panel [hidden] { display: none; }
+.scene-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 10px; padding: 14px 22px; background: var(--pale); }
+.scene-fields .field { display: grid; gap: 5px; margin: 0; font-size: 13px; font-weight: 600; }
+.scene-fields select, .scene-fields button { width: 100%; min-width: 0; max-width: 100%; }
+.scene-hint { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.agent-panel:has(.scene-fields) .agent-log { height: clamp(265px, calc(100dvh - 570px), 720px); }
+.agent-tools, .chat-attachments:not(:empty) { margin-bottom: 10px; }
+.agent-tools button, .chat-attachments button { font-size: 13px; padding: 5px 10px; overflow-wrap: anywhere; }
+.chat-skills { font-size: 13px; overflow-wrap: anywhere; max-height: 85px; overflow-y: auto; }
+.chat-skills label { cursor: pointer; }
+.chat-markdown { line-height: 1.75; max-width: 100%; overflow-wrap: anywhere; }
+.chat-markdown :is(h1,h2,h3,h4,h5,h6) { line-height: 1.45; font-size: 1.08em; margin: 1em 0 .35em; }
+.chat-markdown h1 { font-size: 1.24em; }
+.chat-markdown :is(p,ul,ol,pre,blockquote) { margin: .5em 0; }
+.chat-markdown :is(ul,ol) { padding-inline-start: 1.6em; }
+.chat-markdown blockquote { padding-inline-start: 1em; border-left: 3px solid var(--accent); color: var(--muted); }
+.chat-markdown pre, .addon-preview { background: var(--paper); padding: 12px; border-radius: 8px; overflow: auto; max-width: 100%; }
+.chat-markdown :not(pre) > code { background: var(--pale); padding: 2px 4px; border-radius: 4px; }
+.chat-table { overflow: auto; max-width: 100%; }
+.chat-table table { width: auto; border-collapse: collapse; }
+.chat-table th, .chat-table td { border: 1px solid var(--line); padding: 6px 12px; white-space: normal; text-align: start; }
+.chat-table th { background: var(--pale); }
+.addon-item { padding: 14px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.addon-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 36vh; }
+#mcp-picker:not(:empty), .tool-params:not(:empty) { margin-top: 14px; }
+@media (max-width: 700px) {
+  .agent-panel > .agent-bar { flex-wrap: wrap; gap: 6px; }
+  .agent-panel .tabs { width: 100%; flex-wrap: nowrap; gap: 4px; }
+  .agent-panel .tabs button { flex: 1; padding: 8px 3px; font-size: 13px; }
+  .scene-fields { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 12px; }
+  .agent-panel .agent-bar { flex-wrap: wrap; }
+  .agent-composer .agent-bar small { flex: 1 1 165px; }
+  .agent-message.mine { max-width: 96%; }
 }

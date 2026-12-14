@@ -406,3 +406,194 @@ class ApiTests(Archive):
             self.upstream.code = 200
             self.upstream.reply = ''
             self.request(self.route, {'message': '问题'}, status=502)
+
+    def test_simulation_roles_intervention_and_scope(self):
+        self.configure('chat')
+        choices = self.request(self.route)
+        self.assertEqual({c['id'] for c in choices['characters']}, {self.char, self.second})
+        self.assertEqual([s['id'] for s in choices['stories']], [self.story])
+        self.assertNotIn('海城领航员', str(choices))
+        body = {'mode': 'simulate', 'character_ids': [self.char, self.second], 'story_id': self.story,
+                'message': '有人敲门', 'target_id': self.second}
+        result = self.request(self.route, body)
+        self.assertEqual([t['name'] for t in result['turns']], ['林月', '陆明'])
+        first, second = [json.loads(req['messages'][-1]['content']) for _, req in self.upstream.calls]
+        self.assertEqual(first['speaker']['name'], '林月')
+        self.assertEqual(second['speaker'], first['target'])
+        self.assertEqual(second['turns'], result['turns'][:1])
+        self.assertIn('海城领航员', str(first))
+        self.assertIn('红帆靠岸', str(first))
+        self.assertNotIn('私密信息', str(second))
+        body.update(player_id=self.char, target_id=None)
+        result = self.request(self.route, body)
+        self.assertEqual([t['name'] for t in result['turns']], ['陆明'])
+        self.assertEqual(len(self.upstream.calls), 3)
+        self.assertEqual(self.request(self.route, {**body, 'character_ids': [self.char]})['turns'][0]['name'], '旁白')
+        for patch_body, status in [({'character_ids': []}, 400), ({'character_ids': [self.foreign]}, 404),
+                                   ({'character_ids': [self.hidden]}, 404), ({'story_id': self.foreign}, 404),
+                                   ({'player_id': self.foreign}, 400), ({'speaker_id': self.char}, 400),
+                                   ({'target_id': self.hidden}, 400), ({'character_ids': [self.char] * 2}, 400)]:
+            self.request(self.route, {**body, **patch_body}, status)
+        self.assertEqual(len(self.upstream.calls), 4)
+
+    def test_single_speaker_keeps_current_round_separate_from_history(self):
+        self.configure('chat')
+        earlier = [{'character_id': self.char, 'content': '风向变了。'}]
+        body = {'mode': 'simulate', 'character_ids': [self.char, self.second], 'speaker_id': self.second,
+                'message': '甲板', 'earlier': earlier}
+        result = self.request(self.route, body)
+        self.assertEqual([t['name'] for t in result['turns']], ['陆明'])
+        messages = self.upstream.calls[-1][1]['messages']
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(json.loads(messages[-1]['content'])['turns'], [{'name': '林月', 'content': '风向变了。'}])
+        for actor in (self.second, self.foreign):
+            self.request(self.route, {**body, 'earlier': [{'character_id': actor, 'content': 'X'}]}, 400)
+
+    def test_writing_uses_neighbors_or_tail_without_saving(self):
+        self.configure('responses')
+        with self.db:
+            for i in (-3, -2, -1, 1, 2, 3):
+                self.add('stories', name=f'篇目{i}', sort_order=i, content=f'线索{i}')
+            deleted = self.add('stories', name='移除篇目', sort_order=1)
+            core.handle(self.db, 'DELETE', ['projects', self.project, 'stories', deleted], {})
+        body = {'mode': 'write', 'message': '补充场景', 'character_ids': [self.char]}
+        for action, expected in [('expand', '扩写'), ('rewrite', '重写')]:
+            result = self.request(self.route, {**body, 'story_id': self.story, 'operation': action})
+            self.assertEqual([s['title'] for s in result['sources']], ['林月', '篇目-2', '篇目-1', '出港', '篇目1', '篇目2'])
+            payload = json.loads(self.upstream.calls[-1][1]['input'])
+            self.assertEqual(payload['operation'], expected)
+            self.assertEqual([s['purpose'] for s in payload['sources']], ['角色', '前文', '前文', '目标', '后文', '后文'])
+            self.assertIn('红帆靠岸', str(payload))
+        self.request(self.route, body)
+        payload = json.loads(self.upstream.calls[-1][1]['input'])
+        self.assertEqual(payload['operation'], '续写')
+        self.assertEqual([s['title'] for s in payload['sources']], ['林月', '篇目1', '篇目2', '篇目3'])
+        self.assertEqual(knowledge.read(self.db, self.project, 'stories', self.story)['revision'], 1)
+        self.request(self.route, {**body, 'story_id': deleted}, 404)
+        self.request(self.route, {**body, 'story_id': self.story, 'operation': 'continue'}, 400)
+
+    def upload_skill(self, data, status=200):
+        request = Request(self.url + f'/projects/{self.project}/skills', data=data,
+                          headers={'Content-Type': 'application/octet-stream'})
+        try:
+            response = urlopen(request, timeout=5)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            result = json.load(response)
+            self.assertEqual(response.status, status, result)
+            return result
+
+    def test_skill_roundtrip_markdown_and_attachments(self):
+        self.configure('chat')
+        project = f'/projects/{self.project}'
+        route = project + '/skills'
+        other = f'/projects/{self.other}/skills'
+        with urlopen(self.url + project + '/skill/export?knowledge=1', timeout=5) as response:
+            imported = self.upload_skill(response.read())
+        self.assertGreater(imported['files'], 2)
+        raw = '---\nname: short-style\ndescription: >-\n  适合\n  对话\n---\n用简洁短句，避免重复。'.encode()
+        short = self.upload_skill(raw)
+        self.upload_skill(raw, 409)
+        self.assertEqual(self.request(route + '/' + short['id'])['description'], '适合 对话')
+        self.assertEqual(self.request(other), [])
+        self.request(other + '/' + short['id'], status=404, method='DELETE')
+        self.request(f'/projects/{self.other}/agent', {'message': 'q', 'skills': [short['id']]}, 404)
+        self.request(self.route, {'message': '林月', 'skills': [short['id'], imported['id']],
+                                  'attachment': '# 场景\n新码头', 'tool_result': '南风'})
+        prompt = json.loads(self.upstream.calls[-1][1]['messages'][-1]['content'])
+        self.assertIn('用简洁短句', prompt['skills'][0]['instructions'])
+        self.assertIn('海城领航员', str(prompt['skills'][1]['references']))
+        self.assertIn('新码头', prompt['attachment'])
+        self.assertEqual(prompt['tool_result'], '南风')
+        self.assertNotIn('私密信息', str(prompt))
+        self.request(self.route, {'message': 'q'})
+        self.assertNotIn('用简洁短句', str(self.upstream.calls[-1]))
+        self.assertNotIn('short-style', str(self.download(project + '/skill/export?knowledge=1')))
+        self.request(route + '/' + short['id'], method='DELETE')
+        self.request(self.route, {'message': 'q', 'skills': [short['id']]}, 404)
+        self.request(project + '/archive', {})
+        self.upload_skill(raw, 409)
+        self.request(route + '/' + imported['id'], method='DELETE', status=409)
+
+    def test_import_validation_and_inert_files(self):
+        def package(files):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                for path, data in files.items():
+                    archive.writestr(path, data)
+            return buf.getvalue()
+        skill = '---\nname: test\ndescription: short\n---\nDRAFT'
+        for invalid in (b'PK123', b'no metadata', package({'SKILL.md': skill, '../outside': 'X'}),
+                        package({'SKILL.md': skill, 'other/SKILL.md': skill})):
+            self.upload_skill(invalid, 400)
+        self.upload_skill(package({'SKILL.md': skill, 'references/huge.txt': 'a' * (17 * 1024 * 1024)}), 413)
+        imported = self.upload_skill(package({'SKILL.md': skill, 'scripts/example.py': 'ignored',
+                                              'references/guide.md': 'Guide', 'references/run.exe': 'ignored'}))
+        self.assertEqual(imported['files'], 1)
+
+    def test_external_mcp_discovery_call_and_isolation(self):
+        self.configure('chat')
+        server = ThreadingHTTPServer(('127.0.0.1', 0), ToolService)
+        server.calls = []
+        url = self.start(server) + '/mcp'
+        route = f'/projects/{self.project}/mcp'
+        for invalid in ('http://example.org', 'https://example.org/mcp?token=abc', 'file:///data'):
+            self.request(route, {'name': 'x', 'url': invalid}, 400)
+        service = self.request(route, {'name': '气象', 'url': url})
+        endpoint = route + '/' + service['id']
+        other = f'/projects/{self.other}/mcp/' + service['id']
+        self.request(other + '/tools', {}, 404)
+        self.request(endpoint + '/call', {'name': 'weather', 'arguments': []}, 400)
+        self.assertEqual(server.calls, [])
+        token = {'token': 'test-token'}
+        result = self.request(endpoint + '/tools', token)
+        self.assertEqual([t['name'] for t in result['tools']], ['weather', 'clock'])
+        call = self.request(endpoint + '/call', {**token, 'name': 'weather', 'arguments': {'city': '海港'}})
+        self.assertEqual(call, {'text': '南风', 'truncated': False})
+        self.assertEqual([r[0] for r in server.calls], ['initialize', 'notifications/initialized', 'tools/list',
+                         'tools/list', 'DELETE', 'initialize', 'notifications/initialized', 'tools/call', 'DELETE'])
+        self.assertTrue(all(r[1] == 'Bearer test-token' for r in server.calls))
+        self.assertNotIn('海上城', str(server.calls))
+        self.assertNotIn('test-token', str(self.request(route)))
+        self.request(self.route, {'message': '天气', 'tool_result': call['text']})
+        self.assertIn('南风', str(self.upstream.calls[-1]))
+        self.assertNotIn('test-token', str(self.upstream.calls[-1]))
+        self.request(endpoint, method='DELETE')
+        self.assertEqual(self.request(route), [])
+
+
+class ToolService(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_DELETE(self):
+        self.server.calls.append(('DELETE', self.headers.get('Authorization')))
+        self.send_response(204)
+        self.end_headers()
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        method = body['method']
+        self.server.calls.append((method, self.headers.get('Authorization'), body))
+        if method != 'initialize' and (self.headers.get('Mcp-Session-Id') != 'demo' or
+                                      self.headers.get('MCP-Protocol-Version') != '2025-06-18'):
+            return self.send_error(400)
+        if method == 'notifications/initialized':
+            self.send_response(202)
+            self.end_headers()
+            return
+        sse = method == 'tools/call'
+        if method == 'initialize':
+            result = {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}}
+        elif method == 'tools/list':
+            result = {'tools': [{'name': 'clock'}]} if body['params'].get('cursor') else {
+                'tools': [{'name': 'weather', 'inputSchema': {'type': 'object', 'required': ['city']}}], 'nextCursor': '2'}
+        else:
+            result = {'content': [{'type': 'text', 'text': '南风'}]}
+        data = json.dumps({'jsonrpc': '2.0', 'id': body['id'], 'result': result}).encode()
+        self.send_response(200)
+        self.send_header('Mcp-Session-Id', 'demo')
+        self.send_header('Content-Type', 'text/event-stream' if sse else 'application/json')
+        self.end_headers()
+        self.wfile.write(b': heartbeat\n\ndata: ' + data + b'\n\n' if sse else data)

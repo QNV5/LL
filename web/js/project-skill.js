@@ -10,6 +10,9 @@ export function skillPanel(project) {
       <div class="actions">${btn(project.archived ? '查看模板' : '编辑模板', 'edit-skill', project.id)}
         <button type="submit" class="primary">导出 Skill</button></div>
     </form>
+    <h3>外部 Skill</h3>
+    <p>导入其他程序的 SKILL.md 或 ZIP，供本项目的对话使用。</p>
+    ${btn(project.archived ? '查看外部 Skill' : '导入与管理 Skill', 'external-skills')}
   </section>`;
 }
 
