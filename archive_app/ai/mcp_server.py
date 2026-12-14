@@ -16,9 +16,13 @@ KIND = {'type': 'string', 'enum': list(knowledge.KINDS)}
 OFFSET = {'type': 'integer', 'minimum': 0}
 
 
+def server_name(project):
+    return f'll-{project}'
+
+
 def client_config(path, project):
     args = [str(ROOT / 'archive_mcp.py'), '--db', str(Path(path).resolve()), '--project', project]
-    return {'mcpServers': {f'll-{project}': {'command': sys.executable, 'args': args}}}
+    return {'mcpServers': {server_name(project): {'command': sys.executable, 'args': args}}}
 
 
 def tool(name, description, properties, required=()):

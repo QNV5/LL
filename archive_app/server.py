@@ -11,6 +11,7 @@ import sqlite3
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from archive_app.runtime import ui_socket
@@ -24,7 +25,7 @@ from archive_app.domain import core
 from archive_app.domain import timeline
 from archive_app.storage import backups
 from archive_app.ai import illustration
-from archive_app.ai import agent, ai_config, canvas_agent, knowledge, model_discovery
+from archive_app.ai import agent, ai_config, canvas_agent, knowledge, model_discovery, project_skill
 from archive_app.storage import canvas_storage, exchange, group_exchange
 from archive_app.storage import media
 from archive_app.domain import relations
@@ -77,6 +78,7 @@ def initialize(path):
     with closing(connect(path)) as db, db:
         db.execute('PRAGMA journal_mode=WAL')
         core.init(db)
+        project_skill.init(db)
         timeline.init(db)
         media.init(db)
         relations.init(db)
@@ -133,6 +135,16 @@ class Handler(BaseHTTPRequestHandler):
         if not 0<=size<=limit: raise Error(413,'请求内容超过限制')
         return size
 
+    def send_zip(self, archive, name):
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/zip')
+        filename = quote(exchange.export_filename(name), safe='')
+        self.send_header('Content-Disposition', f"attachment; filename=\"project-export.zip\"; filename*=UTF-8''{filename}")
+        self.send_header('Content-Length', str(os.fstat(archive.fileno()).st_size))
+        self.end_headers()
+        if self.command != 'HEAD':
+            shutil.copyfileobj(archive, self.wfile, media.MIB)
+
     def dispatch(self):
         self.canvas_page = False
         hosts={f'{name}:{self.server.server_port}' for name in ('127.0.0.1','localhost')}
@@ -173,6 +185,12 @@ class Handler(BaseHTTPRequestHandler):
         parts=[unquote(i) for i in url.path[5:].strip('/').split('/')]
         query=dict(parse_qsl(url.query,keep_blank_values=True,max_num_fields=60))
         method='GET' if self.command=='HEAD' else self.command
+        if len(parts) == 4 and parts[0] == 'projects' and parts[2:] == ['skill', 'export'] and method == 'GET':
+            with tempfile.TemporaryFile() as archive:
+                with closing(connect(self.server.db_path)) as db:
+                    db.execute('BEGIN')
+                    name = project_skill.export(db, parts[1], query, archive)
+                return self.send_zip(archive, name)
         if parts[0] == 'canvas-storage':
             with closing(connect(self.server.db_path)) as db, db:
                 return canvas_storage.dispatch(self, db, method, parts, query)
@@ -355,15 +373,8 @@ class Handler(BaseHTTPRequestHandler):
                 is_group = parts[0]=='groups'
                 export = group_exchange.export_group if is_group else exchange.export_project
                 with export(db,parts[1]) as archive:
-                    self.send_response(200)
-                    self.send_header('Content-Type','application/zip')
                     metadata = work_groups.get_group(db,parts[1]) if is_group else core.get_project(db,parts[1])
-                    filename = exchange.export_filename(metadata['name'])
-                    self.send_header('Content-Disposition', 'attachment; filename="project-export.zip"; filename*=UTF-8\'\'' + quote(filename, safe=''))
-                    self.send_header('Content-Length',str(os.fstat(archive.fileno()).st_size))
-                    self.end_headers()
-                    if self.command!='HEAD': shutil.copyfileobj(archive,self.wfile,media.MIB)
-                return
+                    return self.send_zip(archive, metadata['name'])
             if parts in (['import','preview'],['import','commit']) and method=='POST':
                 result=exchange.receive(db,self.rfile,self.length(exchange.MAX_PACKAGE),parts[-1]=='commit')
                 db.commit(); return self.payload(200,result)
@@ -382,7 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                     body=json.loads(self.rfile.read(length)) if length else {}
                     if not isinstance(body,dict): raise Error(400,'请求必须是 JSON 对象')
                     db.execute('BEGIN IMMEDIATE')
-                for module in (timeline,group_relations,work_groups,media,relations,core):
+                for module in (timeline,group_relations,work_groups,media,relations,project_skill,core):
                     result=module.handle(db,method,parts,body)
                     if result is not NotImplemented: break
                 else: raise Error(404,'接口不存在')

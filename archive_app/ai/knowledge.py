@@ -1,4 +1,4 @@
-"""A shared, read-only projection of current project knowledge for Agent and MCP."""
+"""A shared, read-only projection of current project knowledge for Agent, MCP and Skill exports."""
 import json
 import re
 from heapq import nlargest
@@ -90,6 +90,12 @@ def _document(row, kind):
     return {'kind': kind, 'id': row['id'], 'title': title, 'revision': row['revision'], 'text': text}
 
 
+def documents(db, project, kind):
+    """Yield full current records from an already scoped project, one at a time."""
+    for row in _rows(db, project, kind, None):
+        yield _document(row, kind)
+
+
 def read(db, project, kind, record_id, offset=0, length=6000):
     core.get_project(db, project)
     row = _rows(db, project, kind, record_id).fetchone()
@@ -142,8 +148,7 @@ def search(db, project, query='', kind=None, *, limit=8, offset=0, question=Fals
     def matches():
         nonlocal total, topic_only
         for category in ([kind] if kind else KINDS):
-            for row in _rows(db, project, category, None):
-                doc = _document(row, category)
+            for doc in documents(db, project, category):
                 title, text = doc['title'].casefold(), doc.pop('text')
                 body = text.casefold() if needle else ''
                 pinned = focus == (category, doc['id'])

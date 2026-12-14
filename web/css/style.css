@@ -1083,6 +1083,11 @@ relationship-canvas details .actions { margin-top: 8px; }
 .settings-group-head p, .settings-row p, .settings-group .panel > p:last-child { margin-bottom: 0; }
 .settings-group .panel { min-width: 0; overflow-wrap: anywhere; }
 .settings-group .panel > h2 { font-size: 1.125rem; }
+.skill-include { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
+.skill-include input { margin: 0; width: 1rem; height: 1rem; accent-color: var(--accent); }
+.skill-panel #skill-scope { margin-top: 6px; }
+.skill-editor { overflow-wrap: anywhere; }
+.skill-editor textarea { width: 100%; background: var(--panel); font-weight: 400; line-height: 1.6; }
 .acknowledgment-links { margin: 0; padding: 0; list-style: none; }
 .acknowledgment-links a { display: inline-block; }
 .settings-group :is(button, a.button, select) { min-height: 44px; }

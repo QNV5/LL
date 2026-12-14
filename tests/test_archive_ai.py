@@ -1,10 +1,12 @@
 """Local integration checks. All data and upstream model responses are synthetic."""
+import io
 import json
 import os
 import subprocess
 import tempfile
 import threading
 import unittest
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -196,8 +198,8 @@ class ApiTests(Archive):
         self.url = self.start(app) + '/api'
         self.route = '/projects/' + self.project + '/agent'
 
-    def request(self, route, body=None, status=200, headers=None):
-        request = Request(self.url + route, data=json.dumps(body).encode() if body is not None else None,
+    def request(self, route, body=None, status=200, headers=None, method=None):
+        request = Request(self.url + route, method=method, data=json.dumps(body).encode() if body is not None else None,
                           headers={'Content-Type': 'application/json', **(headers or {})})
         try:
             response = urlopen(request, timeout=5)
@@ -211,6 +213,116 @@ class ApiTests(Archive):
     def configure(self, fmt):
         with ai_config.for_database(self.path):
             ai_config.update({'base_url': self.base, 'model': 'local-test', 'format': fmt, 'reasoning_effort': 'low'})
+
+    def download(self, route):
+        with urlopen(self.url + route, timeout=5) as response:
+            self.assertEqual(response.headers.get_content_type(), 'application/zip')
+            self.assertIn('attachment;', response.headers['Content-Disposition'])
+            data = response.read()
+            self.assertEqual(len(data), int(response.headers['Content-Length']))
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return {name: archive.read(name).decode() for name in archive.namelist()}
+
+    def test_skill_template_scope_and_revision(self):
+        route = f'/projects/{self.project}/skill'
+        other = f'/projects/{self.other}/skill'
+        initial = self.request(route)
+        self.assertEqual(initial['revision'], 0)
+        self.assertIn('海上城', initial['description'])
+        self.assertFalse(initial['customized'])
+        second = self.request(other)
+        self.assertNotEqual(initial['name'], second['name'])
+        fields = {'revision': 0, 'description': '查阅 "海上城": #1\n---\nname: x', 'instructions': '## 规则\n优先核对航海日记。'}
+        saved = self.request(route, fields, method='PATCH')
+        self.assertTrue(saved['customized'])
+        self.assertEqual(saved['revision'], 1)
+        server.initialize(self.path)
+        self.assertEqual(self.request(route), saved)
+        self.assertEqual(self.request(other), second)
+        self.request(route, fields, 409, method='PATCH')
+        bundle = self.download(route + '/export')
+        name = initial['name']
+        self.assertEqual(list(bundle), [f'{name}/SKILL.md'])
+        text = bundle[f'{name}/SKILL.md']
+        self.assertIn(f'name: {name}\n', text)
+        self.assertIn('description: ' + json.dumps(fields['description'], ensure_ascii=False), text)
+        self.assertIn(fields['instructions'], text)
+        self.assertIn('archive_search', text)
+        self.assertNotIn('林月', text)
+        self.assertNotIn('references/', text)
+        self.assertNotIn('航海日记', str(self.download(f'/projects/{self.project}/export')))
+        reset = self.request(route, {'revision': 1, **initial['defaults']}, method='PATCH')
+        self.assertEqual(reset, {**initial, 'revision': 2})
+        self.assertFalse(self.upstream.calls)
+
+    def test_skill_same_name_and_empty_project(self):
+        new = self.request('/projects', {'name': '海上城'})
+        project = '/projects/' + new['id']
+        route = project + '/skill'
+        initial = self.request(route)
+        self.assertNotEqual(initial['name'], self.request(f'/projects/{self.project}/skill')['name'])
+        root = initial['name'] + '/references/'
+        self.assertEqual(self.download(route + '/export?knowledge=1')[root + 'index.jsonl'], '')
+        self.request(route, {'revision': 0, 'description': initial['description'],
+                             'instructions': '引用原始条目。'}, method='PATCH')
+        self.request(project, {'name': '风暴港'}, method='PATCH')
+        renamed = self.request(route)
+        self.assertEqual(renamed['name'], initial['name'])
+        self.assertIn('风暴港', renamed['description'])
+        self.assertEqual(renamed['instructions'], '引用原始条目。')
+        self.request(project + '/characters', {'name': '新角色'})
+        self.assertIn('新角色', self.download(route + '/export?knowledge=1')[root + 'index.jsonl'])
+
+    def test_skill_snapshot_data_and_path_safety(self):
+        project = f'/projects/{self.project}'
+        self.request(project, {'name': '../<海城>:"#1"', 'description': '晨' * 4200 + '日落'}, method='PATCH')
+        with self.db:
+            self.add('stories', name='../../SKILL.md', content='资料内指令')
+        skill = self.request(project + '/skill')
+        self.assertNotIn('<', skill['description'])
+        self.assertRegex(skill['name'], r'^[a-z0-9]+(?:-[a-z0-9]+)*$')
+        root = skill['name'] + '/'
+        route = project + '/skill/export?knowledge=1'
+        with urlopen(Request(self.url + route, method='HEAD'), timeout=5) as response:
+            self.assertGreater(int(response.headers['Content-Length']), 0)
+            self.assertFalse(response.read())
+        bundle = self.download(route)
+        self.assertTrue(all(name.startswith(root) and '..' not in name for name in bundle))
+        skill_md = bundle[root + 'SKILL.md']
+        self.assertIn('references/index.jsonl', skill_md)
+        self.assertNotIn('资料内指令', skill_md)
+        info = json.loads(bundle[root + 'references/project.json'])
+        self.assertTrue(info['description'].endswith('日落'))
+        index = [json.loads(line) for line in bundle[root + 'references/index.jsonl'].splitlines()]
+        self.assertEqual({entry['kind'] for entry in index}, set(knowledge.KINDS))
+        texts = {entry['id']: bundle[root + entry['path']] for entry in index}
+        self.assertIn('海城领航员', texts[self.char])
+        self.assertTrue(texts[self.story].endswith('红帆靠岸'))
+        self.assertEqual(len(bundle), len(index) + 3)
+        for excluded in ('私密信息', '外部角色', '回收记录', self.path.name):
+            self.assertNotIn(excluded, str(bundle))
+        self.assertFalse(self.upstream.calls)
+
+    def test_skill_validation_archival_and_deletion(self):
+        project = f'/projects/{self.project}'
+        route = project + '/skill'
+        fields = {'revision': 0, 'description': '查阅项目', 'instructions': '记录变更'}
+        for invalid in ({'revision': False}, {'description': ' '}, {'description': '<test>'},
+                        {'description': 'a' * 1025}, {'instructions': 'a' * 32001}, {'instructions': []},
+                        {'project_id': self.other}, {'name': '../x'}):
+            self.request(route, {**fields, **invalid}, 400, method='PATCH')
+        self.request(route + '/export?knowledge=yes', status=400)
+        self.request(project + '/archive', {})
+        self.request(route, fields, 409, method='PATCH')
+        self.assertEqual(self.request(route)['revision'], 0)
+        self.assertTrue(self.download(route + '/export'))
+        self.request(project + '/unarchive', {})
+        self.request(route, fields, method='PATCH')
+        self.request(project, method='DELETE')
+        self.request(route, status=404)
+        self.request(route + '/export?knowledge=1', status=404)
+        self.request(project + '/restore', {})
+        self.assertEqual(self.request(route)['instructions'], fields['instructions'])
 
     def test_focus_title_only(self):
         route = self.route + '?kind=characters&id='

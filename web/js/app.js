@@ -1,3 +1,4 @@
+import { bindSkill, skillPanel } from './project-skill.js';
 import { agentPage, bindAgent, wireAgent } from './agent.js';
 import { bindModelPicker, modelPickerFields } from './ai-model-picker.js';
 import { showCanvasFrame } from './canvas-frame.js';
@@ -1344,6 +1345,7 @@ async function settingsPage() {
         <dl class="settings-details"><dt>关系分析</dt><dd>${esc(labels.ai[p.ai_mode])}</dd>
           <dt>剧情差异总结</dt><dd>${p.diff_ai_enabled ? '已开启' : '已关闭'}</dd></dl>
         ${editAllowed() ? `<div class="actions">${btn('选择项目分析模式', 'edit-project')}${btn(p.diff_ai_enabled ? '关闭 AI 差异总结' : '开启 AI 差异总结', 'toggle-diff-ai')}</div>` : ''}</section>
+      ${skillPanel(p)}
     </div>
     <div class="settings-group">
       ${optionsPanel}
@@ -1366,6 +1368,7 @@ const views = {
 register("edit-relation", relationEditor);
 register("reanalyze", reanalyze);
 bindAgent();
+bindSkill();
 bindRelationActions();
 bindIllustrations();
 bindTimeline();
