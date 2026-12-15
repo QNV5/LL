@@ -546,7 +546,10 @@ class ApiTests(Archive):
         first, second = [json.loads(req['messages'][-1]['content']) for _, req in self.upstream.calls]
         self.assertEqual(first['speaker']['name'], '林月')
         self.assertEqual(second['speaker'], first['target'])
-        self.assertEqual(second['turns'], result['turns'][:1])
+        self.assertEqual(second['turns'], [{'name': '林月', 'content': self.upstream.reply}])
+        self.assertEqual([t['character_id'] for t in result['turns']], [self.char, self.second])
+        self.assertNotIn(self.char, str(second))
+        self.assertNotIn('海城领航员', str(second))
         self.assertIn('海城领航员', str(first))
         self.assertIn('红帆靠岸', str(first))
         self.assertNotIn('私密信息', str(second))
@@ -554,7 +557,9 @@ class ApiTests(Archive):
         result = self.request(self.route, body)
         self.assertEqual([t['name'] for t in result['turns']], ['陆明'])
         self.assertEqual(len(self.upstream.calls), 3)
-        self.assertEqual(self.request(self.route, {**body, 'character_ids': [self.char]})['turns'][0]['name'], '旁白')
+        self.upstream.plan = '{"speaker":0,"narration":"门外安静了。"}'
+        solo = self.request(self.route, {**body, 'character_ids': [self.char]})
+        self.assertEqual(solo['reply'], '旁白：门外安静了。')
         for patch_body, status in [({'character_ids': []}, 400), ({'character_ids': [self.foreign]}, 404),
                                    ({'character_ids': [self.hidden]}, 404), ({'story_id': self.foreign}, 404),
                                    ({'player_id': self.foreign}, 400), ({'speaker_id': self.char}, 400),
@@ -584,7 +589,7 @@ class ApiTests(Archive):
             self.upstream.calls.clear()
             self.upstream.plan = '```json\n{"speaker":2,"guidance":"追问原因"}\n```'
             result = self.request(self.route, body)
-            self.assertEqual(result['turns'], [{'name': '陆明', 'content': self.upstream.reply}])
+            self.assertEqual(result['turns'], [{'name': '陆明', 'content': self.upstream.reply, 'character_id': self.second}])
             self.assertNotIn('追问原因', str(result))
             key = 'messages' if fmt == 'chat' else 'input'
             plan, line = [json.loads(req[key][-1]['content']) for _, req in self.upstream.calls]
@@ -595,9 +600,58 @@ class ApiTests(Archive):
             self.assertNotIn('speakers', line)
             for _, req in self.upstream.calls:
                 self.assertEqual(req[key][-3:-1], body['history'])
-            self.upstream.plan = '{"speaker":0,"guidance":"海面起雾"}'
+            self.upstream.plan = '{"speaker":0,"narration":"海面起雾。","guidance":""}'
             narrator = self.request(self.route, {**body, 'character_ids': [self.char]})
-            self.assertEqual(narrator['turns'][0]['name'], '旁白')
+            self.assertEqual(narrator['turns'], [{'name': '旁白', 'content': '海面起雾。', 'character_id': None}])
+            self.assertEqual(json.loads(self.upstream.calls[-1][1][key][-1]['content'])['speakers'], [])
+            self.assertEqual(len(self.upstream.calls), 3)
+
+    def test_director_narrates_with_available_actors_and_dispatches_only_when_needed(self):
+        body = {'mode': 'simulate', 'autoplay': True, 'message': '开船', 'story_id': self.story,
+                'character_ids': [self.char, self.second]}
+        for fmt in ('chat', 'responses'):
+            self.configure(fmt)
+            self.upstream.calls.clear()
+            self.upstream.plan = '{"speaker":0,"narration":"  船笛响了。  ","guidance":"内部提示"}'
+            narration = self.request(self.route, body)
+            self.assertEqual(narration['reply'], '旁白：船笛响了。')
+            self.assertEqual(narration['turns'], [{'name': '旁白', 'content': '船笛响了。', 'character_id': None}])
+            self.assertNotIn('内部提示', str(narration))
+            self.assertEqual(len(self.upstream.calls), 1)
+
+            self.upstream.plan = '{"narration":"陆明抬起手。","speaker":2,"guidance":"着急地提醒","message_count":2}'
+            self.upstream.reply = '等等！[[NEXT]]还有人没上船。'
+            history = [{'role': 'user', 'content': '开船'}, {'role': 'assistant', 'content': narration['reply']}]
+            result = self.request(self.route, {**body, 'message': '继续', 'history': history})
+            self.assertEqual(len(self.upstream.calls), 3)
+            self.assertEqual(result['turns'], [
+                {'name': '旁白', 'content': '陆明抬起手。', 'character_id': None},
+                {'name': '陆明', 'content': '等等！', 'character_id': self.second},
+                {'name': '陆明', 'content': '还有人没上船。', 'character_id': self.second}])
+            self.assertEqual(result['reply'], '旁白：陆明抬起手。\n\n陆明：等等！\n\n陆明：还有人没上船。')
+            self.assertNotIn('着急地提醒', str(result))
+            key = 'messages' if fmt == 'chat' else 'input'
+            director, actor = [req for _, req in self.upstream.calls[1:]]
+            self.assertIn('海城领航员', str(director))
+            self.assertNotIn('海城领航员', str(actor))
+            self.assertIn('只输出自己说出口的台词', str(actor))
+            self.assertEqual(actor[key][-3:-1], history)
+            payload = json.loads(actor[key][-1]['content'])
+            self.assertEqual(payload['turns'], [{'name': '旁白', 'content': '陆明抬起手。'}])
+            self.assertEqual(payload['speaker'], {'source': 2, 'name': '陆明'})
+            self.assertEqual([s['number'] for s in payload['sources']], [2, 3])
+            self.assertIn('红帆靠岸', str(payload))
+            self.assertEqual(payload['guidance'], '着急地提醒')
+
+    def test_director_invalid_narration_never_calls_actor(self):
+        self.configure('chat')
+        body = {'mode': 'simulate', 'autoplay': True, 'message': '继续', 'character_ids': [self.char]}
+        for narration in (None, 1, '  ', '天' * 801, '甲[[NEXT]]乙', '风\x00'):
+            self.upstream.plan = json.dumps({'speaker': 1, 'narration': narration, 'guidance': '应声'})
+            self.request(self.route, body, 502)
+        self.upstream.plan = '{"speaker":0,"narration":"","guidance":"提示不能当成旁白"}'
+        self.request(self.route, body, 502)
+        self.assertEqual(len(self.upstream.calls), 7)
 
     def test_director_schedules_consecutive_messages_with_one_actor_call(self):
         body = {'mode': 'simulate', 'autoplay': True, 'message': '继续', 'player_id': self.char,
@@ -610,7 +664,7 @@ class ApiTests(Archive):
             self.upstream.plan = '{"speaker":2,"guidance":"改口","message_count":3}'
             self.upstream.reply = '\n[[NEXT]]\n'.join(lines)
             result = self.request(self.route, body)
-            self.assertEqual(result['turns'], [{'name': '陆明', 'content': line} for line in lines])
+            self.assertEqual(result['turns'], [{'name': '陆明', 'content': line, 'character_id': self.second} for line in lines])
             self.assertEqual(result['reply'], '\n\n'.join('陆明：' + line for line in lines))
             self.assertNotIn('[[NEXT]]', str(result))
             key = 'messages' if fmt == 'chat' else 'input'
@@ -637,7 +691,7 @@ class ApiTests(Archive):
         for count in (True, 0, 4, '2', 1.5, None):
             self.upstream.plan = json.dumps({'speaker': 1, 'guidance': '继续', 'message_count': count})
             self.request(self.route, body, 502)
-        self.upstream.plan = '{"speaker":0,"guidance":"下雨","message_count":2}'
+        self.upstream.plan = '{"speaker":0,"narration":"下雨","message_count":2}'
         self.request(self.route, {**body, 'player_id': self.char}, 502)
         self.assertEqual(len(self.upstream.calls), 7)
 

@@ -24,25 +24,25 @@ ASK = BASE + (
     '你不能修改资料，不可声称已保存或执行操作。'
 )
 DIRECT = BASE + (
-    '你是剧情模拟的主控导演。每轮从 speakers 中选最自然接话的一人，可以和上一轮是同一个人。'
-    '依据角色动机、刚才的对白和场景选择，允许追问、抢话、沉默后的转折，不按名单轮流点名。'
-    'input_as 是本次发言者或导演。优先落实最新干预，target 是干预对象。不得替 player 发言或决定。'
-    '给所选角色一个具体、简短的行动或情绪方向，顺着对话逐步推进情节，不写台词，不向角色泄露秘密。'
-    '只返回包含 speaker、guidance 和 message_count 的 JSON 对象，不使用代码围栏。'
-    'speaker 必须是 speakers 中的 source 整数编号，只有旁白可选时填 0。guidance 是不超过 120 字的行动或情绪提示。'
-    'message_count 是同一人本轮连续发送的消息条数，通常填整数 1。情绪急切、犹豫改口、追问或补充细节时，'
-    '可安排 2 或 3 条有独立意思的短消息。需要等别人回应时只发 1 条，旁白始终只发 1 条。'
+    '你是剧情模拟的主控导演。你亲自写旁白，决定何时让哪个角色接话。依据场景、动机和最近的交流逐步推进，'
+    '优先落实最新干预。input_as 是玩家角色或导演，target 是干预对象。不得代替 player 发言、行动或做决定。'
+    '只返回包含 narration、speaker、guidance 和 message_count 的 JSON 对象，不使用代码围栏。'
+    'narration 是直接展示的旁白。环境、动作、神态、转场等非对白内容全由你写，尽量在 160 字内，不写角色台词、姓名标题或幕后安排。'
+    '需要铺垫时先写旁白再让角色开口。对话自然衔接时 narration 填空字符串，避免每句话都配旁白。'
+    '无人适合说话、需要静默或 speakers 为空时，只写旁白，speaker 填 0，guidance 填空字符串，message_count 填 1。'
+    '适合说话时，speaker 填 speakers 中一人的 source 整数编号，允许同一人再次发言，不按名单轮流点名。'
+    'guidance 是给该角色的简短意图或情绪提示，不超过 120 字，不泄露秘密、不代写台词。'
+    'message_count 是该角色连续发送的台词条数，通常填整数 1。急切、改口或追问时可发 2 或 3 条，等别人回应时只发 1 条。'
 )
 SIMULATE = BASE + (
-    '模拟一轮场景。只扮演 speaker 指定的角色，遵循对应资料编号的人设、口吻和当前情景，'
-    '不要使用角色此时不可能知道的情报。player 是玩家代入的角色，其决定与台词留给玩家。'
-    'input_as 为导演时将用户要求作为幕后干预，target 表示被干预的角色，否则当作玩家的行动或发言。'
-    '承接历史和本轮先前的 turns，参考主控的 guidance，只写自己的简短动作和台词，不重复姓名标题，不替他人决定。'
-    '像日常交谈一样自然回应，长短随情境变化，避免重复铺垫或每次都以提问结尾。'
-    'speaker 为旁白时仅描写环境变化和反馈。每轮不超过 300 字。'
+    '你是 speaker 指定角色的子代理。遵循对应资料编号的人设、口吻和情境，不使用角色此时不可能知道的情报。'
+    'player 由玩家代入。input_as 为导演时将要求作为幕后干预，target 是干预对象，否则当作玩家的行动或发言。'
+    '承接历史和本轮 turns 中的旁白与已有发言，参考主控的 guidance。只输出自己说出口的台词，不加姓名、引号或解释。'
+    '旁白、环境、动作、神态、心理和转场全部由主控负责，不写这些内容，不替其他人说话或做决定。'
+    '像日常交谈一样自然回应，长短随情境变化，避免重复铺垫或每次都以提问结尾。每轮不超过 300 字。'
 )
 CONSECUTIVE = (
-    '本轮由你一个人连续发 message_count 条短消息，每条补充新的动作或意思，像自然停顿后又接着说。'
+    '本轮由你一个人连续发 message_count 条短消息，每条补充新的意思，像自然停顿后又接着说。'
     '消息之间只用 [[NEXT]] 分隔，不加序号或姓名。不假设对方已经回答，不为凑条数拆句或重复。'
 )
 WRITE = BASE + (
@@ -135,7 +135,7 @@ def _creative(db, project, body, payload):
             seen.add(key)
             payload['turns'].append({'name': cast[key]['name'], 'content': _message(line.get('content'), 2300)})
         payload.update(player=player, target=target, input_as='导演' if director or target or not player else player,
-                       speakers=[speaker] if speaker else [c for c in cast.values() if c != player] or ['旁白'])
+                       speakers=[speaker] if speaker else [c for c in cast.values() if c != player])
     else:
         _writing_options(body, payload)
         action = body.get('operation', 'expand')
@@ -251,15 +251,25 @@ def _valid_text(value, limit):
 
 
 def _direct(context, payload):
-    plan = _model_object(context.complete(payload, DIRECT, max_tokens=640), '主控返回的发言安排')
-    allowed = {c['source'] if isinstance(c, dict) else 0: c for c in payload['speakers']}
+    plan = _model_object(context.complete(payload, DIRECT, max_tokens=900), '主控返回的发言安排')
+    allowed = {c['source']: c for c in payload['speakers']}
     speaker = plan.get('speaker')
-    if type(speaker) is not int or speaker not in allowed or not _valid_text(plan.get('guidance'), 400):
+    if type(speaker) is not int or (speaker != 0 and speaker not in allowed):
         raise Error(502, '主控未选出有效的发言角色，模拟已停止')
     count = plan.get('message_count', 1)
     if type(count) is not int or not 1 <= count <= 3 or (speaker == 0 and count != 1):
         raise Error(502, '主控安排的连续消息条数无效，模拟已停止')
-    payload.update(speakers=[allowed[speaker]], guidance=plan['guidance'].strip(), message_count=count)
+    narration = plan.get('narration', '')
+    if narration != '' or not speaker:
+        if not _valid_text(narration, 800) or '[[NEXT]]' in narration:
+            raise Error(502, '主控返回的旁白为空、过长或格式无效，模拟已停止')
+        payload['turns'].append({'name': '旁白', 'content': narration.strip()})
+    if not speaker:
+        return []
+    if not _valid_text(plan.get('guidance'), 400):
+        raise Error(502, '主控未给出有效的角色提示，模拟已停止')
+    payload.update(guidance=plan['guidance'].strip(), message_count=count)
+    return [allowed[speaker]]
 
 
 def _speak(context, payload):
@@ -313,21 +323,32 @@ def _write(context, payload):
     return {**response, 'reply': reply, 'word_count': count, 'more': more}
 
 
+def _simulate(context, payload, sources):
+    # The director can narrate without dispatching an actor, even with a full cast.
+    lines = payload['turns']
+    start = len(lines)
+    speakers = payload['speakers']
+    if payload.pop('autoplay', False) or not speakers:
+        speakers = _direct(context, payload)
+    del payload['speakers']
+    # Keep local character IDs out of model prompts, including later actors' turns.
+    turns = [dict(line, character_id=None) for line in lines[start:]]
+    for speaker in speakers:
+        number = speaker['source']
+        profile = [s for s in payload['sources'] if s['kind'] != 'characters' or s['number'] == number]
+        for text in _speak(context, {**payload, 'speaker': speaker, 'sources': profile}):
+            line = {'name': speaker['name'], 'content': text}
+            lines.append(line)
+            turns.append(dict(line, character_id=sources[number - 1]['id']))
+    reply = '\n\n'.join(f"{t['name']}：{t['content']}" for t in turns)
+    return {'reply': reply, 'turns': turns, 'sources': sources, 'context': context.report()}
+
+
 def answer(prompt, history, sources, *, before_call=None):
     payload = json.loads(prompt)
     context = chat_context.ChatContext(history, payload.pop('summary', ''), before_call=before_call)
     if payload['mode'] == 'simulate':
-        if payload.pop('autoplay', False):
-            _direct(context, payload)
-        turns = payload['turns']
-        start = len(turns)
-        for speaker in payload.pop('speakers'):
-            payload['speaker'] = speaker
-            name = speaker['name'] if isinstance(speaker, dict) else speaker
-            turns.extend({'name': name, 'content': line} for line in _speak(context, payload))
-        turns = turns[start:]
-        reply = '\n\n'.join(f"{t['name']}：{t['content']}" for t in turns)
-        return {'reply': reply, 'turns': turns, 'sources': sources, 'context': context.report()}
+        return _simulate(context, payload, sources)
     if payload['mode'] == 'write':
         return {**_write(context, payload), 'sources': sources, 'context': context.report()}
     reply = context.complete(payload, ASK, max_tokens=3200)

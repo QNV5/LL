@@ -1345,6 +1345,22 @@ relationship-canvas details .actions { margin-top: 8px; }
   white-space: nowrap;
 }
 .scene-message.even .scene-floor { background: var(--accent); color: var(--paper); }
+.scene-message.scene-character {
+  --role-ink: color-mix(in srgb, var(--ink) 65%, var(--role-color));
+  background: color-mix(in srgb, var(--role-color) 13%, var(--panel));
+}
+.scene-character.even { background: color-mix(in srgb, var(--role-color) 21%, var(--panel)); }
+.scene-character > strong, .scene-character.odd .scene-floor { color: var(--role-ink); }
+.scene-character.even .scene-floor { background: var(--role-ink); }
+.scene-message.scene-narration {
+  width: 100%;
+  max-width: 100%;
+  border-radius: 8px;
+  background: var(--paper);
+  font-size: .94rem;
+}
+.scene-narration > strong { color: var(--muted); letter-spacing: .12em; }
+.scene-narration.even .scene-floor { background: var(--muted); }
 .scene-message .chat-markdown { grid-column: 1 / -1; min-width: 0; }
 .scene-message .chat-markdown > :first-child { margin-top: 0; }
 .scene-message .chat-markdown > :last-child { margin-bottom: 0; }

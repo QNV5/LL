@@ -31,16 +31,19 @@ function session(project, mode) {
   if (mode !== 'ask') project += ':' + mode;
   if (!sessions.has(project)) {
     const key = `archive-agent:${project}`;
-    let turns = [], summaries = new Map();
+    let turns = [], summaries = new Map(), palette;
     try {
       const saved = JSON.parse(sessionStorage.getItem(key));
       if (Array.isArray(saved)) turns = saved; // Original, pre-compression session format.
       else if (Array.isArray(saved?.turns)) {
         summaries = new Map(saved.summaries);
         turns = saved.turns;
+        if (mode === 'simulate' && Array.isArray(saved.palette)) palette = saved.palette;
       }
     } catch {}
     if (mode === 'simulate') {
+      // Keep color assignments even after the first appearance of a character scrolls out.
+      palette ??= [...new Set(turns.flatMap(t => t.setup?.character_ids || []))];
       // Backfill older sessions without renumbering turns retained after compression.
       let floor = 1;
       for (const turn of turns) {
@@ -48,7 +51,7 @@ function session(project, mode) {
         floor = nextFloor(turn);
       }
     }
-    sessions.set(project, { key, turns, summaries, skills: [], draft: '', pending: null, error: '', setup: { ...turns.at(-1)?.setup } });
+    sessions.set(project, { key, turns, summaries, palette, skills: [], draft: '', pending: null, error: '', setup: { ...turns.at(-1)?.setup } });
   }
   return sessions.get(project);
 }
@@ -57,7 +60,7 @@ function save(chat) {
   // Keep the last 30 originals for display, plus any older turns still needed by the model.
   chat.turns = chat.turns.filter((t, index) => !t.covered || index >= chat.turns.length - 30);
   try {
-    if (chat.turns.length) sessionStorage.setItem(chat.key, JSON.stringify({ turns: chat.turns, summaries: [...chat.summaries] }));
+    if (chat.turns.length) sessionStorage.setItem(chat.key, JSON.stringify({ turns: chat.turns, summaries: [...chat.summaries], palette: chat.palette }));
     else sessionStorage.removeItem(chat.key);
   } catch { notify('浏览器无法保存对话，刷新后可能丢失记录'); }
 }
@@ -195,7 +198,7 @@ function sceneSetup(form, chat, mode) {
       f.voice.innerHTML = options({ ...(player ? { player: '代入角色发言' } : {}), director: '干预整个场景',
         ...Object.fromEntries(cast.map(c => [c.id, '干预 · ' + displayName(c)])) }, setup.voice);
       setup.voice = f.voice.value;
-      hint.textContent = cast.length ? '主控根据场景安排谁接话，同一角色可以连发 2～3 条消息。可在轮次间更换代入角色，随时切换输入身份插话。' : '请选择 1 至 6 个角色，可选一段剧情作为场景。';
+      hint.textContent = cast.length ? '主模型负责旁白、动作和场景变化，适合接话时才调用对应的角色子代理。子代理只说台词，可连发 2～3 条。每个角色有自己的气泡颜色。' : '请选择 1 至 6 个角色，可选一段剧情作为场景。';
     }
     const scene = stories.find(s => s.id === story)?.name || (mode === 'simulate' ? '自由场景' : '续写');
     const detail = mode === 'simulate' ? [cast.length + ' 位角色', f.voice.selectedOptions[0]?.textContent] :
@@ -220,7 +223,7 @@ function sceneSetup(form, chat, mode) {
 }
 
 function welcome(mode, focus) {
-  const [title, help, examples] = mode === 'simulate' ? ['这场戏从哪里开始？', '写下开场或台词，主控会持续引导角色对话。你可以随时插话或停止。',
+  const [title, help, examples] = mode === 'simulate' ? ['这场戏从哪里开始？', '主模型描写场景并安排谁接话，角色子代理按各自的人设说台词。你可以随时插话或停止。',
     ['从两人重逢的那一刻开始', '突然传来敲门声', '让角色继续回应']] : mode === 'write' ?
     ['接下来写什么？', '指定剧情可重写或扩写，不选则续写。遇到关键分歧会停下来等你选择。',
       ['保留原有视角，增加环境细节', '强化人物动机和对话', '在结尾留下悬念']] :
@@ -230,23 +233,40 @@ function welcome(mode, focus) {
     <div class="actions">${examples.map(text => `<button type="button">${text}</button>`).join('')}</div></div>`;
 }
 
-function turnView(turn, index, mode) {
+function turnView(turn, index, mode, palette) {
   const { question, reply, turns, setup } = turn;
   let floor = turn.firstFloor;
-  function message(author, content, mine = false) {
-    const number = mode === 'simulate' ? floor++ : null;
-    const style = number ? ` scene-message ${number % 2 ? 'odd' : 'even'}` : '';
-    const badge = number ? `<span class="scene-floor">${number} 楼</span>` : '';
-    return `<div class="agent-message${mine ? ' mine' : ''}${style}"><strong>${esc(author)}</strong>${badge}<div class="chat-markdown">${render(content)}</div></div>`;
+  function message(author, content, mine = false, characterId) {
+    let classes = 'agent-message' + (mine ? ' mine' : '');
+    let color = '', badge = '';
+    if (mode === 'simulate') {
+      classes += ' scene-message ' + (floor % 2 ? 'odd' : 'even');
+      badge = `<span class="scene-floor">${floor++} 楼</span>`;
+      if (characterId) {
+        // Space successive roles around the hue circle, independent of floor or cast order.
+        const hue = (210 + palette.indexOf(characterId) * 137.508) % 360;
+        classes += ' scene-character';
+        color = ` style="--role-color:hsl(${hue.toFixed(2)} 72% 51%)"`;
+      } else if (!mine) classes += ' scene-narration';
+    }
+    return `<div class="${classes}"${color}><strong>${esc(author)}</strong>${badge}<div class="chat-markdown">${render(content)}</div></div>`;
   }
 
+  function sceneLine(line) {
+    // Older sessions only recorded names. An explicit null is always the director's narration.
+    const id = line.character_id === undefined ?
+      turn.sources?.find(s => s.kind === 'characters' && s.title === line.name)?.id : line.character_id;
+    return message(line.name, line.content, false, id);
+  }
+
+  const player = setup?.voice === 'player' ? setup.player_id : null;
   const draft = mode === 'write' && index >= 0 && !state.project.archived && reply;
   const decisions = (turn.decisions || []).map(d => `<small>${esc(d.question)} · ${esc(d.choice)}</small>`).join('<br>');
-  return `<article${index < 0 ? ' data-pending' : ''}>${turn.automatic ? '' : message(turn.author || '我', question, true)}
+  return `<article${index < 0 ? ' data-pending' : ''}>${turn.automatic ? '' : message(turn.author || '我', question, true, player)}
     ${decisions ? `<div class="scene-decisions">${decisions}</div>` : ''}
     ${turn.extras ? `<small>${esc(turn.extras)}</small>` : ''}
     ${turn.compressed ? `<p class="muted">已远程压缩 ${esc(turn.compressed)} 轮较早对话。</p>` : ''}
-    ${turns ? turns.map(t => message(t.name, t.content)).join('') : reply ? message(mode === 'write' ? '剧情草稿' : '档案助手', reply) : ''}
+    ${turns ? turns.map(sceneLine).join('') : reply ? message(mode === 'write' ? '剧情草稿' : '档案助手', reply) : ''}
     ${turn.word_count ? `<small>已写 ${turn.word_count} 字${setup.target_words ? ` · 目标约 ${esc(setup.target_words)} 字` : ''}</small>` : ''}
     ${draft ? `<div class="actions"><button type="button" data-new="${index}">另存为新剧情</button>
       ${setup.story_id ? `<button type="button" data-update="${index}">编辑并更新原剧情</button>` : ''}</div>` : ''}
@@ -255,7 +275,7 @@ function turnView(turn, index, mode) {
 
 function turnReferences({ sources, turns, usage }, mode) {
   const refs = mode === 'ask' && sources?.length === 0 ? '<small>本轮未检索到相关档案条目</small>' : sources ? references(sources) : '';
-  const cost = usage ? `<small class="muted">${turns ? '角色发言' : '本次请求'}估算输入 ${esc(usage.input_tokens.toLocaleString())} / ${esc(usage.window.toLocaleString())} tokens</small>` : '';
+  const cost = usage ? `<small class="muted">${turns ? '本轮最后一次调用' : '本次请求'}估算输入 ${esc(usage.input_tokens.toLocaleString())} / ${esc(usage.window.toLocaleString())} tokens</small>` : '';
   return turns ? `<details class="scene-references"><summary>发言参考与上下文</summary>${refs}${cost}</details>` : refs + cost;
 }
 
@@ -321,10 +341,10 @@ export function wireAgent() {
       }
     } else log.replaceChildren();
     for (let i = displayed.length; i < recent.length; i++) {
-      log.insertAdjacentHTML('beforeend', turnView(recent[i], start + i, mode));
+      log.insertAdjacentHTML('beforeend', turnView(recent[i], start + i, mode, chat.palette));
     }
     if (sim) displayed = recent;
-    if (chat.pending) log.insertAdjacentHTML('beforeend', turnView(chat.pending, -1, mode));
+    if (chat.pending) log.insertAdjacentHTML('beforeend', turnView(chat.pending, -1, mode, chat.palette));
     if (!log.children.length) log.innerHTML = welcome(mode, focus);
     if (follow) log.scrollTop = log.scrollHeight;
   }
@@ -345,7 +365,7 @@ export function wireAgent() {
     send.textContent = sim ? (run ? '插话' : '开始模拟') : run?.direction ? '按输入继续' : run?.retry || (
       run ? '生成中…' : writing ? '生成草稿' : '发送');
     status.textContent = run?.queued ? `已排队 · ${run.queued.turn.author}将在当前发言后插话` : run?.status ||
-      (sim ? '每轮通常调用两次模型，连发多条也一样。持续模拟可能产生费用，停止或离开页面后不再继续。' :
+      (sim ? '每轮调用主模型一次，有台词时再调用对应角色一次，历史压缩另计。模拟会持续产生请求，可能收费，可随时停止。' :
        writing ? '长章节会分段生成，可能多次调用模型。确认保存前不会写入档案。' : '');
     direction.hidden = !run?.direction;
     direction.innerHTML = run?.direction ? `<strong>${esc(run.direction.question)}</strong><div class="actions">${run.direction.options.map((o, i) =>
@@ -422,6 +442,7 @@ export function wireAgent() {
   clear.onclick = () => {
     if (!confirm('清空当前标签页中本项目的本模式对话？')) return;
     chat.turns = [];
+    if (sim) chat.palette = [];
     chat.summaries.clear();
     chat.error = '';
     save(chat);
@@ -480,7 +501,7 @@ export function wireAgent() {
       current.queued = null;
       return perform(next);
     }
-    current.status = more ? `${last.name} 正在输入… · 可以插话或停止` : '模拟中 · 随时可以插话或停止';
+    current.status = more ? `${messages[shown].name} 正在输入… · 可以插话或停止` : '模拟中 · 随时可以插话或停止';
     draw();
     const delay = more ? Math.min(3200, 1200 + messages[shown].content.length * 32) : Math.min(6500, 1500 + last.content.length * 28);
     current.timer = setTimeout(() => {
@@ -496,11 +517,16 @@ export function wireAgent() {
   async function perform(job) {
     const current = run;
     const { turn, payload } = job;
-    if (sim) turn.firstFloor = nextFloor(chat.turns.at(-1));
+    if (sim) {
+      turn.firstFloor = nextFloor(chat.turns.at(-1));
+      for (const id of turn.setup.character_ids) {
+        if (!chat.palette.includes(id)) chat.palette.push(id);
+      }
+    }
     chat.pending = turn;
     chat.error = '';
     current.retry = false;
-    current.status = sim ? '模拟中 · 主控正在安排下一次发言…' : writing ?
+    current.status = sim ? '模拟中 · 主模型正在推进场景…' : writing ?
       (turn.word_count ? `正在接写 · 已写 ${turn.word_count} 字` : '正在生成章节…') : '正在查阅档案并生成回答…';
     draw();
     try {
