@@ -240,7 +240,7 @@ function turnView(turn, index, mode, palette) {
     let classes = 'agent-message' + (mine ? ' mine' : '');
     let color = '', badge = '';
     if (mode === 'simulate') {
-      classes += ' scene-message ' + (floor % 2 ? 'odd' : 'even');
+      classes += ' scene-message';
       badge = `<span class="scene-floor">${floor++} 楼</span>`;
       if (characterId) {
         // Space successive roles around the hue circle, independent of floor or cast order.
