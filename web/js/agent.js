@@ -1,3 +1,4 @@
+import { renderMarkdown } from './markdown.js';
 import { bindAddons, manageMcp } from './chat-addons.js';
 import { api, displayName, editStory, options, btn, esc, go, heading, modal, notify, pathFor, register, seg, state } from './app.js';
 
@@ -6,19 +7,6 @@ const names = { characters: '角色', stories: '剧情', relationships: '关系'
 const routes = { characters: 'char', stories: 'story', relationships: 'nav', timeline: 'nav' };
 
 const modes = { ask: '档案问答', simulate: '剧情模拟', write: '剧情创作' };
-const markdown = window.markdownit({ html: false, breaks: true }).disable('image');
-markdown.validateLink = url => /^https?:\/\//i.test(url);
-markdown.renderer.rules.table_open = () => '<div class="chat-table"><table>';
-markdown.renderer.rules.table_close = () => '</table></div>';
-markdown.renderer.rules.link_open = (tokens, index, opts, env, self) => {
-  tokens[index].attrSet('target', '_blank');
-  tokens[index].attrSet('rel', 'noopener noreferrer');
-  return self.renderToken(tokens, index, opts);
-};
-function render(text) {
-  const wrapper = /^(`{3,}|~{3,})(?:markdown|md)[ \t]*\r?\n([\s\S]*)\r?\n\1$/i.exec(text.trim());
-  return markdown.render(wrapper ? wrapper[2] : text);
-}
 
 // Count only visible lines. Automatic prompts and interrupted replies never take a floor.
 function nextFloor(turn) {
@@ -249,7 +237,7 @@ function turnView(turn, index, mode, palette) {
         color = ` style="--role-color:hsl(${hue.toFixed(2)} 72% 51%)"`;
       } else if (!mine) classes += ' scene-narration';
     }
-    return `<div class="${classes}"${color}><strong>${esc(author)}</strong>${badge}<div class="chat-markdown">${render(content)}</div></div>`;
+    return `<div class="${classes}"${color}><strong>${esc(author)}</strong>${badge}<div class="chat-markdown">${renderMarkdown(content)}</div></div>`;
   }
 
   function sceneLine(line) {
@@ -412,7 +400,7 @@ export function wireAgent() {
   }).catch(error => notify(error.message));
   form.querySelector('.chat-attachments').onclick = event => {
     const { preview, drop } = event.target.dataset;
-    if (preview) modal(chat[preview].name, `<div class="chat-markdown">${render(chat[preview].text)}</div>`);
+    if (preview) modal(chat[preview].name, `<div class="chat-markdown">${renderMarkdown(chat[preview].text)}</div>`);
     if (drop) { delete chat[drop]; draw(); }
   };
   draw();

@@ -277,9 +277,11 @@ class ApiTests(Archive):
         self.assertFalse(self.upstream.calls)
         self.configure('responses')
         self.request('/ai-settings', {'context_window': 2048}, method='PATCH')
-        self.upstream.reply = '双月潮汐'
+        document = '# 世界观\n\n## 天象\n\n- **双月潮汐**'
+        self.upstream.reply = '```markdown\n' + document + '\n```'
         result = self.request(route, {})
-        self.assertEqual(result['worldview'], self.upstream.reply)
+        self.assertEqual(result['worldview'], document)
+        self.assertTrue(all('Markdown' in data['instructions'] for _, data in self.upstream.calls))
         self.assertEqual(result['article_count'], 3)
         calls = [data['input'] for _, data in self.upstream.calls]
         self.assertGreater(len(calls), 1)
@@ -291,13 +293,29 @@ class ApiTests(Archive):
         self.assertEqual(source, '《开篇》\n银月照海' + '风' * 3500 + '海面结冰\n\n《出港》\n'
                          + '海' * 8000 + '红帆靠岸\n\n《潮汐笔记》\n潮水退去')
         self.assertTrue(all('海上长夜' in data for data in calls))
-        self.assertTrue(all('双月潮汐' in data for data in calls[1:]))
+        self.assertTrue(all(document in data and '```' not in data for data in calls[1:]))
         for hidden in ('私密信息', '废稿', '严冬', '空白'):
             self.assertNotIn(hidden, ''.join(calls))
         self.assertEqual(self.request(project)['worldview'], '海上长夜')
         self.upstream.code = 500
         self.request(route, {}, 503)
         self.assertEqual(self.request(project)['worldview'], '海上长夜')
+
+    def test_worldview_markdown_fallback_and_empty_result(self):
+        self.configure('chat')
+        project = f'/projects/{self.project}'
+        route = project + '/worldview/extract'
+        self.upstream.reply = '## 地理\n\n- 海上城'
+        result = self.request(route, {})
+        document = '# 世界观\n\n' + self.upstream.reply
+        self.assertEqual(result['worldview'], document)
+        self.request(project, {'worldview': document}, method='PATCH')
+        self.upstream.reply = '~~~md\n  \n~~~'
+        self.request(route, {}, 502)
+        self.assertEqual(self.request(project)['worldview'], document)
+        self.request(self.route, {'message': '介绍城市'})
+        payload = json.loads(self.upstream.calls[-1][1]['messages'][-1]['content'])
+        self.assertEqual(payload['project']['worldview'], document)
 
     def test_worldview_in_project_calls_and_clearing(self):
         project = f'/projects/{self.project}'

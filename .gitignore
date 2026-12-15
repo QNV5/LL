@@ -24,3 +24,4 @@ __pycache__/
 /dist/
 
 /canvas/**/node_modules/
+/rich-editor/node_modules/

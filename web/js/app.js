@@ -1,3 +1,5 @@
+import './rich-text.js';
+import { renderMarkdown } from './markdown.js';
 import { worldviewPage, wireWorldview, leaveWorldview } from './worldview.js';
 import { bindSkill, skillPanel } from './project-skill.js';
 import { agentPage, bindAgent, wireAgent } from './agent.js';
@@ -132,6 +134,9 @@ export function options(items, current = "") {
 export const editAllowed = () => state.project && !state.project.archived;
 export function field(key, title, val = "", kind = "text", extra = "") {
   const name = `name="${esc(key)}"`;
+  if (kind === "richtext") {
+    return `<div class="rich-field"><span>${esc(title)}</span><ll-rich-editor><textarea ${name} aria-label="${esc(title)}">${esc(val)}</textarea></ll-rich-editor></div>`;
+  }
   const markup =
     kind === "textarea"
       ? `<textarea ${name} ${extra}>${esc(val)}</textarea>`
@@ -501,7 +506,7 @@ function detailBlocks(record, defs) {
   return Object.entries(defs)
     .map(
       ([key, title]) =>
-        `<article class="panel"><h3>${esc(title)}</h3><div class="prose">${esc(record[key] || "尚未填写")}</div></article>`,
+        `<article class="panel"><h3>${esc(title)}</h3><div class="chat-markdown rich-reading">${renderMarkdown(record[key] || "尚未填写")}</div></article>`,
     )
     .join("");
 }
@@ -594,7 +599,7 @@ async function editCharacter(id) {
       '<p class="muted">可选择当前项目媒体库中的任意图片。不选择图片时显示角色名字，卡片尺寸保持不变。</p>' +
       field("wardrobe", "衣服库（每行一套，可写名称、颜色和款式，每套最多 120 字）", (c.wardrobe || []).join("\n"), "textarea") +
       Object.entries(descriptions)
-        .map(([k, v]) => field(k, v, c[k], "textarea"))
+        .map(([k, v]) => field(k, v, c[k], "richtext"))
         .join(""),
     async (f) => {
       const data = formObject(f);
@@ -619,7 +624,7 @@ register("edit-char", editCharacter);
 
 function storyRows(rows) {
   if (!rows.length) return empty("没有剧情条目");
-  return `<div class="row-list">${rows.map((s) => `<article class="row panel"><div>${btn(s.name, "story", s.id, "title-btn")}<p>${esc(s.summary)}</p><small>${esc(memberNames(s.character_ids))}</small></div><span class="chip">${esc(labels.story[s.kind])}</span></article>`).join("")}</div>`;
+  return `<div class="row-list">${rows.map((s) => `<article class="row panel"><div>${btn(s.name, "story", s.id, "title-btn")}<div class="chat-markdown rich-reading">${renderMarkdown(s.summary)}</div><small>${esc(memberNames(s.character_ids))}</small></div><span class="chip">${esc(labels.story[s.kind])}</span></article>`).join("")}</div>`;
 }
 
 async function storyPage() {
@@ -658,7 +663,7 @@ async function storyPage() {
       : "");
   return (
     heading(s.name, controls) +
-    `<div class="story-detail-cards"><section class="panel"><h3>${esc(labels.story[s.kind])}</h3><p class="prose">${esc(s.summary)}</p><div class="prose">${esc(s.content)}</div><h3>涉及角色</h3><div class="actions" data-person-list>${(s.character_ids || []).map((id) => btn(displayName(state.chars.find((c) => c.id === id)), "char", id)).join("") || "暂无"}</div></section>${placeSection}<section class="panel"><h2>场景媒体</h2>${editAllowed()?btn("上传场景素材","upload"):""}${mediaGrid(state.assets.filter(a=>a.story_ids?.includes(s.id)))}</section><section aria-label="文本版本"><h2>文本版本</h2>${await historyList("stories", s)}</section></div>`
+    `<div class="story-detail-cards"><section class="panel"><h3>${esc(labels.story[s.kind])}</h3><div class="chat-markdown rich-reading story-summary">${renderMarkdown(s.summary)}</div><div class="chat-markdown rich-reading story-content">${renderMarkdown(s.content)}</div><h3>涉及角色</h3><div class="actions" data-person-list>${(s.character_ids || []).map((id) => btn(displayName(state.chars.find((c) => c.id === id)), "char", id)).join("") || "暂无"}</div></section>${placeSection}<section class="panel"><h2>场景媒体</h2>${editAllowed()?btn("上传场景素材","upload"):""}${mediaGrid(state.assets.filter(a=>a.story_ids?.includes(s.id)))}</section><section aria-label="文本版本"><h2>文本版本</h2>${await historyList("stories", s)}</section></div>`
   );
 }
 
@@ -688,11 +693,11 @@ export async function editStory(id, draft = null) {
         "number",
         'required step="1"',
       ) +
-      field("summary", "摘要", s.summary, "textarea") +
-      field("content", "正文", s.content, "textarea") +
+      field("summary", "摘要", s.summary, "richtext") +
+      field("content", "正文", s.content, "richtext") +
       `<div><button type="button" id="generate-summary">用 AI 总结剧情</button>
         <small>将当前正文和已保存的世界观发送至已配置的 AI 接口。</small>
-        <p class="prose" id="summary-preview" aria-live="polite"></p>
+        <div class="chat-markdown" id="summary-preview" aria-live="polite"></div>
         <button type="button" id="apply-summary" hidden>采用此摘要</button></div>` +
       "<h3>涉及角色</h3>" +
       checkboxes("character_ids", draft?.characters || state.chars, s.character_ids),
@@ -715,7 +720,8 @@ export async function editStory(id, draft = null) {
   );
   const generate = $("#generate-summary"), apply = $("#apply-summary"), preview = $("#summary-preview");
   const {content, summary} = generate.form.elements;
-  let generation = 0;
+  const contentEditor = content.closest('ll-rich-editor'), summaryEditor = summary.closest('ll-rich-editor');
+  let generation = 0, generated = '';
   content.addEventListener("input", () => {
     generation++;
     generate.disabled = false;
@@ -726,7 +732,7 @@ export async function editStory(id, draft = null) {
     apply.hidden = true;
     if (!content.value.trim()) {
       preview.textContent = "请先填写剧情正文";
-      content.focus();
+      contentEditor.focus();
       return;
     }
     const current = ++generation;
@@ -735,7 +741,8 @@ export async function editStory(id, draft = null) {
     try {
       const data = await projectAPI("/stories/summary", "POST", {content: content.value});
       if (current !== generation) return;
-      preview.textContent = data.summary;
+      generated = data.summary;
+      preview.innerHTML = renderMarkdown(generated);
       apply.hidden = false;
     } catch (err) {
       if (current === generation) preview.textContent = err.message;
@@ -744,10 +751,10 @@ export async function editStory(id, draft = null) {
     }
   };
   apply.onclick = () => {
-    summary.value = preview.textContent;
+    summaryEditor.value = generated;
     preview.textContent = "已填入摘要，可编辑后保存。";
     apply.hidden = true;
-    summary.focus();
+    summaryEditor.focus();
   };
 }
 register("edit-story", id => editStory(id));

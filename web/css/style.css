@@ -1088,18 +1088,46 @@ relationship-canvas details .actions { margin-top: 8px; }
 .skill-panel #skill-scope { margin-top: 6px; }
 .skill-editor { overflow-wrap: anywhere; }
 .skill-editor textarea { width: 100%; background: var(--panel); font-weight: 400; line-height: 1.6; }
-.worldview-layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(285px, 1fr); gap: 18px; align-items: start; }
-.worldview-layout .panel { min-width: 0; overflow-wrap: anywhere; }
-.worldview-layout .muted { font-size: 14px; }
-.worldview-editor textarea { display: block; width: 100%; min-height: clamp(290px, 46vh, 640px); padding: 16px; background: var(--panel); line-height: 1.85; }
+.rich-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 16px; }
+.rich-field > span { font-size: 13px; font-weight: 600; }
+ll-rich-editor { display: block; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+ll-rich-editor:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+ll-rich-editor[hidden], ll-rich-editor [hidden], #worldview-dialog [hidden] { display: none; }
+.rich-tools { display: flex; gap: 3px; flex-wrap: wrap; align-items: center; background: var(--paper); padding: 6px; border-bottom: 1px solid var(--line); }
+.rich-tools :is(button, select) { min-height: 30px; border: 1px solid transparent; border-radius: 5px; font-size: 13px; }
+.rich-tools button { background: transparent; color: var(--ink); min-width: 30px; padding: 4px 7px; }
+.rich-tools select { padding-block: 3px; padding-inline-start: 7px; border-color: var(--line); }
+.rich-tools button[aria-pressed="true"], .rich-tools button:enabled:hover { background: var(--pale); color: var(--accent); border-color: var(--line); }
+.rich-tools button.rich-mode { margin-inline-start: auto; font-weight: 500; color: var(--accent); }
+ll-rich-editor :is(textarea, .rich-surface):not([hidden]) { display: block; min-height: var(--rich-height, 104px); max-height: 52vh; padding: 12px 14px; width: 100%; overflow: auto; line-height: 1.8; font-size: 16px; color: var(--ink); background: transparent; border: 0; border-radius: 0; outline: none; }
+ll-rich-editor textarea { font-family: ui-monospace, Consolas, monospace; }
+ll-rich-editor .rich-surface:has(> p:only-child > br:only-child)::before { content: attr(data-placeholder); position: absolute; color: var(--muted); pointer-events: none; padding-right: 14px; }
+ll-rich-editor .rich-surface table { border-collapse: collapse; width: 100%; }
+ll-rich-editor .rich-surface :is(th, td) { border: 1px solid var(--line); padding: 6px 10px; text-align: start; min-width: 4em; }
+ll-rich-editor .rich-surface th { background: var(--pale); }
+:is(.rich-reading, .rich-surface) > :first-child { margin-top: 0; }
+:is(.rich-reading, .rich-surface) > :last-child { margin-bottom: 0; }
+:is(.rich-reading, .rich-surface) li > p { margin: 0; }
+.rich-reading, .worldview-editor { min-width: 0; overflow-wrap: anywhere; }
+.story-summary:not(:empty) { margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.story-content { margin-bottom: 20px; }
+#editor:has(ll-rich-editor) { width: min(840px, calc(100% - 24px)); }
+ll-rich-editor:has(textarea[name="content"]), #worldview-preview { --rich-height: min(34vh, 360px); }
+#worldview-text { --rich-height: min(46vh, 560px); }
 .worldview-editor .bar { flex-wrap: wrap; font-size: 14px; color: var(--muted); }
-.worldview-editor .muted:last-child, #worldview-progress:not(:empty) { margin: 14px 0 0; }
-#worldview-progress:empty { display: none; }
-#worldview-preview { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
-#worldview-preview .prose { max-height: 40vh; overflow: auto; }
-#worldview-preview .actions { margin-bottom: 8px; }
-@media (max-width: 960px) {
-  .worldview-layout { grid-template-columns: minmax(0, 1fr); }
+.worldview-editor .muted, .worldview-note { margin: 14px 0 0; font-size: 14px; }
+#worldview-dialog { width: min(800px, calc(100% - 24px)); max-height: min(90vh, 90dvh); }
+#worldview-dialog[open] { display: flex; flex-direction: column; }
+#worldview-dialog :is(header, footer) { flex: none; flex-wrap: wrap; margin: 0; padding: 14px 20px; }
+.worldview-dialog-body { padding: 20px; overflow: auto; min-height: 0; overscroll-behavior: contain; }
+#worldview-progress { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+#worldview-loading { width: 100%; margin-top: 16px; accent-color: var(--accent); }
+#worldview-preview { margin-top: 20px; }
+@media (max-width: 600px) {
+  .worldview-editor { padding: 14px; }
+  #worldview-dialog :is(header, footer), .worldview-dialog-body { padding: 12px; }
+  #worldview-dialog footer { gap: 6px; }
+  #worldview-dialog footer button { padding: 8px; }
 }
 .acknowledgment-links { margin: 0; padding: 0; list-style: none; }
 .acknowledgment-links a { display: inline-block; }
