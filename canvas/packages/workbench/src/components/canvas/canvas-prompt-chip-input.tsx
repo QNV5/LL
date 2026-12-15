@@ -312,13 +312,13 @@ function createReferenceChip(reference: CanvasResourceReference, theme: (typeof 
             wrapper.appendChild(image);
         } else wrapper.textContent = reference.label;
         wrapper.addEventListener("pointerdown", (event) => {
-            if (event.button !== 0) return;
+            if (!(event instanceof PointerEvent) || event.button !== 0) return;
             event.preventDefault();
             event.stopPropagation();
             wrapper.closest<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true });
         });
         wrapper.addEventListener("keydown", (event) => {
-            if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+            if (event instanceof KeyboardEvent && (event.key === "Enter" || event.key === " ")) event.stopPropagation();
         });
         wrapper.addEventListener("click", (event) => {
             event.preventDefault();

@@ -10,7 +10,7 @@ import { useCanvasUiStore } from "@workbench/stores/canvas/use-canvas-ui-store";
 import { useProjectExport } from "@workbench/hooks/use-project-export";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 
-export function CanvasProjectCard({ project }: { project: CanvasProject }) {
+export function CanvasProjectCard({ project, readOnly }: { project: CanvasProject; readOnly?: boolean }) {
     const exportProjects = useProjectExport();
     const navigate = useNavigate();
     const { scope, renameProject } = useCanvasProjectActions(`project-card:${project.id}`);
@@ -23,7 +23,7 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
     const toggleSelected = useCanvasUiStore((state) => state.toggleSelectedProjectId);
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const deletionStatus = useCanvasStore((state) => state.projectDeletions[project.id]);
-    const editing = editingId === project.id && !deletionStatus;
+    const editing = !readOnly && editingId === project.id && !deletionStatus;
     const titleEdit = useRef<{ title: string; pending: boolean } | null>(editing ? { title: editingTitle, pending: false } : null);
     const selected = selectedIds.includes(project.id);
     const open = () => navigate(canvasOwnerPath(project.archiveOwner, project.id));
@@ -93,10 +93,10 @@ export function CanvasProjectCard({ project }: { project: CanvasProject }) {
                         </>
                     ) : (
                         <>
-                            <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={open} aria-label="编辑画布" title="编辑画布"><FolderOpen className="size-4" /></Button>
+                            <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={open} aria-label={readOnly ? "浏览画布" : "编辑画布"}><FolderOpen className="size-4" /></Button>
                             <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={() => void exportProjects([project], project.title || "画布")} aria-label="下载画布" title="下载画布"><Download className="size-4" /></Button>
-                            <Button variant="ghost" size="icon-xs" disabled={Boolean(deletionStatus)} onClick={beginTitleEditing} aria-label="重命名" title="重命名"><Pencil className="size-4" /></Button>
-                            <Button variant="ghost" size="icon-xs" disabled={deletionStatus === "pending"} aria-busy={deletionStatus === "pending"} onClick={() => setDeleteIds([project.id])} aria-label={deletionStatus === "error" ? "重试删除" : "删除"}>
+                            <Button variant="ghost" size="icon-xs" disabled={readOnly || Boolean(deletionStatus)} onClick={beginTitleEditing} aria-label="重命名" title="重命名"><Pencil className="size-4" /></Button>
+                            <Button variant="ghost" size="icon-xs" disabled={readOnly || deletionStatus === "pending"} aria-busy={deletionStatus === "pending"} onClick={() => setDeleteIds([project.id])} aria-label={deletionStatus === "error" ? "重试删除" : "删除"}>
                                 {deletionStatus === "pending" ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
                             </Button>
                         </>

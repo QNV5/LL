@@ -25,6 +25,8 @@ import { pluginRegistry, workspaceBinding } from "../src/lib/plugins/registry";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
+import { readFileSync } from "node:fs";
+Object.assign(globalThis, { __APP_VERSION__: readFileSync(new URL("../../../VERSION", import.meta.url), "utf8").trim() });
 initializeStorage(createMemoryStorage());
 const { CanvasSession } = await import("../src/lib/canvas/canvas-session");
 initializeWorkspaceConfig(createMemoryWorkspaceConfig());
@@ -56,7 +58,8 @@ test("构建后的插件共享宿主 React、Hooks 和标准 JSX 运行时", asy
     const { buildPlugin } = await import("@infinite-canvas/plugin-sdk/build");
     const directory = await mkdtemp(join(tmpdir(), "canvas-plugin-react-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
-    await writeFile(join(directory, "package.json"), JSON.stringify({ infiniteCanvas: { client: "client.js" } }));
+    await writeFile(join(directory, "package.json"), JSON.stringify({ name: "canvas-plugin-react-test", version: "1.0.0" }));
+    await writeFile(join(directory, "plugin.json"), JSON.stringify({ name: "React fixture" }));
     await writeFile(join(directory, "entry.tsx"), `import React, { useState } from "react";
 import { jsxDEV } from "react/jsx-dev-runtime";
 export const shared = React;
@@ -67,7 +70,7 @@ export default function Content() { const [value] = useState("shared"); return <
     const previous = target.InfiniteCanvasRuntime;
     target.InfiniteCanvasRuntime = { React, jsxRuntime: await import("react/jsx-runtime"), jsxDevRuntime: await import("react/jsx-dev-runtime") };
     try {
-        const source = await readFile(join(directory, "client.js"), "utf8");
+        const source = await readFile(join(directory, "dist/client.js"), "utf8");
         const plugin = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
         assert.equal(plugin.shared, React);
         assert.match(renderToString(React.createElement(plugin.default)), /shared/);
@@ -652,7 +655,11 @@ test("导演台和同步插件可分别停用，旧实例不能读写文件，�
     const director = { ...pkg, name: "canvas-plugin-director-desk", infiniteCanvas: { ...pkg.infiniteCanvas, id: "director-desk" } };
     const sync = { ...pkg, name: "canvas-plugin-webdav-sync", infiniteCanvas: { ...pkg.infiniteCanvas, id: "webdav-sync" } };
     const studio = 'export default {contributions:[{point:globalThis.pluginTestPoints.panels,id:"director-desk:studio",value:{id:"director-desk:studio",title:"工作室",Content(){return null}}}]}';
-    const { webdavTransport } = await import("../../../plugins/webdav-sync/src/transports/webdav");
+    const webdavTransport: import("@infinite-canvas/plugin-sdk").PluginSyncTransport = {
+        title: "WebDAV fixture", fields: [],
+        async test(context) { await context.probe(context.directory, "OPTIONS"); },
+        open() { throw new Error("Unexpected sync in cancellation test"); },
+    };
     Object.assign(globalThis, { testWebdavTransport: webdavTransport });
     t.after(() => Reflect.deleteProperty(globalThis, "testWebdavTransport"));
     const syncSource = 'export default {contributions:[{point:globalThis.pluginTestPoints.syncTransports,id:"webdav-sync:transport",value:globalThis.testWebdavTransport}]}';

@@ -1,5 +1,7 @@
 """Transactional project media and range streaming from SQLite blobs."""
 import hashlib
+import json
+from archive_app.domain import core
 import re
 import tempfile
 from pathlib import Path
@@ -31,6 +33,15 @@ def init(db):
     ''')
     if 'outfit' not in {row[1] for row in db.execute('PRAGMA table_info(assets)')}:
         db.execute("ALTER TABLE assets ADD COLUMN outfit TEXT NOT NULL DEFAULT ''")
+
+
+    for table,columns in [('assets',('tags','description','source','copyright')),('asset_links',('caption','sort_order')),('asset_stories',('caption','sort_order'))]:
+        for column in columns:
+            if column not in {r[1] for r in db.execute(f'PRAGMA table_info({table})')}:
+                storage = 'INTEGER NOT NULL DEFAULT 0' if column=='sort_order' else "TEXT NOT NULL DEFAULT '[]'" if column=='tags' else "TEXT NOT NULL DEFAULT ''"
+                db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {storage}')
+    db.execute("""UPDATE characters SET cover_asset_id='' WHERE cover_asset_id<>'' AND NOT EXISTS
+        (SELECT 1 FROM assets a WHERE a.project_id=characters.project_id AND a.id=characters.cover_asset_id AND a.deleted_at IS NULL)""")
 
 
 def detect(data, name):
@@ -66,8 +77,7 @@ def set_links(db,p,aid,ids):
     ids=set(ids)
     for cid in ids:
         if not db.execute('SELECT 1 FROM characters WHERE project_id=? AND id=? AND deleted_at IS NULL',(p,cid)).fetchone(): raise Error(422,'绑定角色不属于当前项目或已删除')
-    db.execute('DELETE FROM asset_links WHERE asset_id=?',(aid,))
-    db.executemany('INSERT INTO asset_links VALUES(?,?,?)',[(p,aid,c) for c in ids])
+    _sync_links(db,p,aid,'asset_links','character_id','characters',ids)
 
 
 def set_stories(db,p,aid,ids):
@@ -76,8 +86,17 @@ def set_stories(db,p,aid,ids):
     for sid in set(ids):
         if not db.execute('SELECT 1 FROM stories WHERE project_id=? AND id=? AND deleted_at IS NULL',(p,sid)).fetchone():
             raise Error(422,'关联剧情不存在')
-    db.execute('DELETE FROM asset_stories WHERE asset_id=?',(aid,))
-    db.executemany('INSERT INTO asset_stories VALUES(?,?,?)',[(p,aid,sid) for sid in set(ids)])
+    _sync_links(db,p,aid,'asset_stories','story_id','stories',set(ids))
+
+
+def _sync_links(db,p,aid,table,column,target,ids):
+    visible = {r[0] for r in db.execute(f"""SELECT l.{column} FROM {table} l
+        JOIN {target} t ON t.id=l.{column} AND t.project_id=l.project_id
+        WHERE l.project_id=? AND l.asset_id=? AND t.deleted_at IS NULL""", (p,aid))}
+    db.executemany(f'DELETE FROM {table} WHERE project_id=? AND asset_id=? AND {column}=?',
+                   [(p,aid,key) for key in visible-ids])
+    db.executemany(f'INSERT INTO {table}(project_id,asset_id,{column}) VALUES(?,?,?)',
+                   [(p,aid,key) for key in ids-visible])
 
 
 def describe(db,row):
@@ -85,7 +104,30 @@ def describe(db,row):
     obj['url']=f"/api/projects/{row['project_id']}/assets/{row['id']}/content"
     obj['character_ids']=[r[0] for r in db.execute('SELECT l.character_id FROM asset_links l JOIN characters c ON c.id=l.character_id WHERE l.asset_id=? AND c.deleted_at IS NULL',(row['id'],))]
     obj['story_ids']=[r[0] for r in db.execute('SELECT l.story_id FROM asset_stories l JOIN stories s ON s.id=l.story_id WHERE l.asset_id=? AND s.deleted_at IS NULL',(row['id'],))]
+    preview=db.execute('SELECT status,info FROM media_previews WHERE asset_id=?',(row['id'],)).fetchone()
+    obj['preview']=dict(preview) if preview else {'status':'pending','info':''}
+    obj['tags']=json.loads(obj['tags'])
+    for table,column,field in LINK_TYPES:
+        obj[field]={r[0]:{'caption':r[1],'sort_order':r[2]} for r in db.execute(
+            f'SELECT {column},caption,sort_order FROM {table} WHERE project_id=? AND asset_id=?',
+            (row['project_id'],row['id'])) if r[0] in obj[column+'s']}
     return obj
+
+
+LINK_TYPES=[('asset_links','character_id','character_links'),('asset_stories','story_id','story_links')]
+
+
+def metadata(db,p,aid,body):
+    changes=core._fields(body,{'tags':[],'description':'','source':'','copyright':''})
+    if changes: core._update(db,'assets',core._stored(changes),'project_id=? AND id=?',(p,aid))
+    for table,column,field in LINK_TYPES:
+        links=body.get(field,{})
+        if not isinstance(links,dict): raise Error(422,'关联说明无效')
+        for key,detail in links.items():
+            if not isinstance(detail,dict): raise Error(422,'关联信息无效')
+            fields=core._fields(detail,{'sort_order':0,'caption':''})
+            if fields and not core._update(db,table,fields,f'project_id=? AND asset_id=? AND {column}=?',(p,aid,key)):
+                raise Error(422,'找不到对应的素材关联')
 
 
 def upload(db,p,query,stream,length):
@@ -119,6 +161,18 @@ def upload(db,p,query,stream,length):
     return describe(db,db.execute('SELECT * FROM assets WHERE id=?',(aid,)).fetchone())
 
 
+def impact(db,p,aid):
+    result = {}
+    for key,table,links,column in [('characters','characters','asset_links','character_id'),
+                                   ('stories','stories','asset_stories','story_id')]:
+        result[key] = [dict(r) for r in db.execute(f"""SELECT t.id,t.name,t.deleted_at FROM {links} l
+            JOIN {table} t ON t.id=l.{column} AND t.project_id=l.project_id
+            WHERE l.project_id=? AND l.asset_id=? ORDER BY t.id""",(p,aid))]
+    result['projects'] = [dict(r) for r in db.execute('SELECT id,name,deleted_at FROM projects WHERE id=? AND cover_asset_id=?',(p,aid))]
+    result['covers'] = [dict(r) for r in db.execute('SELECT id,name,deleted_at FROM characters WHERE project_id=? AND cover_asset_id=? ORDER BY id',(p,aid))]
+    return result
+
+
 def handle(db,method,parts,body):
     if len(parts)<3 or parts[0]!='projects' or parts[2]!='assets': return NotImplemented
     p=parts[1]; project(db,p,method!='GET')
@@ -134,8 +188,16 @@ def handle(db,method,parts,body):
         if not isinstance(title,str) or not title.strip() or len(title)>250: raise Error(422,'标题无效')
         if 'story_ids' in body: set_stories(db,p,aid,body['story_ids'])
         if 'character_ids' in body: set_links(db,p,aid,body['character_ids'])
+        metadata(db,p,aid,body)
         db.execute('UPDATE assets SET title=?,category=? WHERE id=?',(title,kind,aid))
-    elif len(parts)==4 and method=='DELETE': db.execute('UPDATE assets SET deleted_at=CURRENT_TIMESTAMP WHERE id=?',(aid,))
+    elif parts[4:]==['impact'] and method=='GET':
+        return impact(db,p,aid)
+    elif len(parts)==4 and method=='DELETE':
+        if 'impact' in body and body['impact'] != impact(db,p,aid):
+            raise Error(409,'素材关联已变化，请重新确认删除范围')
+        db.execute("UPDATE projects SET cover_asset_id='' WHERE id=? AND cover_asset_id=?",(p,aid))
+        db.execute("UPDATE characters SET cover_asset_id='' WHERE project_id=? AND cover_asset_id=?",(p,aid))
+        db.execute('UPDATE assets SET deleted_at=CURRENT_TIMESTAMP WHERE id=?',(aid,))
     elif len(parts)!=4 or method!='GET': return NotImplemented
     return describe(db,db.execute('SELECT * FROM assets WHERE id=?',(aid,)).fetchone())
 
@@ -143,7 +205,11 @@ def handle(db,method,parts,body):
 def serve_content(handler,db,p,aid):
     project(db,p); row=db.execute('SELECT * FROM assets WHERE project_id=? AND id=? AND deleted_at IS NULL',(p,aid)).fetchone()
     if not row: raise Error(404,'资源不存在')
-    size=row['size']; start,end=0,size-1; requested=handler.headers.get('Range')
+    return stream_content(handler,db,'asset_files','content',row['file_id'],row['size'],row['mime'])
+
+
+def stream_content(handler,db,table,column,file_id,size,mime):
+    start,end=0,size-1; requested=handler.headers.get('Range')
     if requested:
         m=re.fullmatch(r'bytes=(\d{0,18})-(\d{0,18})',requested)
         if m and any(m.groups()):
@@ -151,11 +217,11 @@ def serve_content(handler,db,p,aid):
         else: start=size
         if start>end:
             handler.send_response(416); handler.send_header('Content-Range',f'bytes */{size}');handler.end_headers();return
-    handler.send_response(206 if requested else 200); handler.send_header('Content-Type',row['mime']); handler.send_header('Accept-Ranges','bytes'); handler.send_header('Content-Length',str(end-start+1))
+    handler.send_response(206 if requested else 200); handler.send_header('Content-Type',mime); handler.send_header('Accept-Ranges','bytes'); handler.send_header('Content-Length',str(end-start+1))
     if requested: handler.send_header('Content-Range',f'bytes {start}-{end}/{size}')
     handler.end_headers()
     if handler.command=='HEAD': return
-    with db.blobopen('asset_files','content',row['file_id'],readonly=True) as blob:
+    with db.blobopen(table,column,file_id,readonly=True) as blob:
         blob.seek(start); remaining=end-start+1
         while remaining:
             data=blob.read(min(MIB,remaining)); handler.wfile.write(data);remaining-=len(data)

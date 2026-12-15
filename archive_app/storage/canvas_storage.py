@@ -115,6 +115,37 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
 
 
+def check_owner(db,owner,project,migrate=False):
+    if not owner:
+        return
+    table = 'projects' if owner == 'project' else 'work_groups'
+    row = db.execute(f'SELECT archived,deleted_at FROM {table} WHERE id=?',(project,)).fetchone()
+    if not row and migrate and owner == 'project':
+        return
+    if not row or row['deleted_at']:
+        raise Error(404,'画布归属已不存在')
+    if row['archived']:
+        raise Error(409,'请先取消归档，再修改画布或对话')
+
+
+def check_document(db,key,require_live=False):
+    row = db.execute("""SELECT owner,project_id,content IS NOT NULL FROM canvas_storage
+        WHERE collection='projects' AND key=?""",(key,)).fetchone()
+    if require_live and (not row or not row[2]):
+        raise Error(404,'画布不存在或已删除')
+    if row:
+        check_owner(db,row[0],row[1])
+
+
+def check_existing(db,collection,key):
+    if collection == 'chats':
+        chat = db.execute("SELECT project_id FROM canvas_storage WHERE collection='chats' AND key=?",(key,)).fetchone()
+        if not chat:
+            return
+        key = chat[0]
+    check_document(db,key)
+
+
 def dispatch(handler, db, method, parts, query):
     if len(parts) not in (2, 3):
         raise Error(404, '画布存储路径无效')
@@ -152,14 +183,7 @@ def dispatch(handler, db, method, parts, query):
     if method == 'DELETE':
         if collection in ('projects', 'chats'):
             db.execute('BEGIN IMMEDIATE')
-            document = key
-            if collection == 'chats':
-                chat = db.execute("SELECT project_id FROM canvas_storage WHERE collection='chats' AND key=?", (key,)).fetchone()
-                document = chat['project_id'] if chat else None
-            archived = db.execute("""SELECT 1 FROM canvas_storage c JOIN work_groups g ON g.id=c.project_id
-                WHERE c.collection='projects' AND c.key=? AND c.owner='group' AND g.archived=1""", (document,)).fetchone()
-            if archived:
-                raise Error(409, '请先取消归档，再修改项目组画布')
+            check_existing(db,collection,key)
         db.execute("""INSERT INTO canvas_storage(collection,key) VALUES (?,?)
             ON CONFLICT(collection,key) DO UPDATE SET content=NULL,mime=NULL""", (collection,key))
         db.commit()
@@ -176,6 +200,9 @@ def dispatch(handler, db, method, parts, query):
         raise Error(400, '画布保存中断')
     owner = project = None
     value = json.loads(raw)
+    if collection in ('projects','chats'):
+        db.execute('BEGIN IMMEDIATE')
+        check_existing(db,collection,key)
     if collection == 'projects':
         if (not isinstance(value, dict) or value.get('id') != key or value.get('schemaVersion') != 1
                 or not isinstance(value.get('nodes'), list) or not isinstance(value.get('connections'), list)):
@@ -185,28 +212,12 @@ def dispatch(handler, db, method, parts, query):
             if not isinstance(scope, dict) or scope.get('kind') not in ('project','group') or not isinstance(scope.get('id'), str):
                 raise Error(422, '画布归属无效')
             owner, project = scope['kind'], scope['id']
-            if owner == 'project':
-                present = db.execute('SELECT 1 FROM projects WHERE id=?', (project,)).fetchone()
-            else:
-                db.execute('BEGIN IMMEDIATE')
-                present = db.execute('SELECT archived FROM work_groups WHERE id=? AND deleted_at IS NULL', (project,)).fetchone()
-                if not present:
-                    raise Error(404, '项目组画布暂不可编辑')
-                if present['archived']:
-                    raise Error(409, '请先取消归档，再修改项目组画布')
-            if not present and query.get('migrate') != '1':
-                raise Error(404, '画布归属已不存在')
+            check_owner(db, owner, project, migrate=migrate)
     elif collection == 'chats':
         if not isinstance(value, dict) or value.get('id') != key or not isinstance(value.get('projectId'), str):
             raise Error(422, '画布对话无效')
         project = value['projectId']
-        db.execute('BEGIN IMMEDIATE')
-        removed = db.execute("""SELECT 1 FROM canvas_storage c
-            LEFT JOIN work_groups g ON g.id=c.project_id
-            WHERE c.collection='projects' AND c.key=? AND c.owner='group'
-              AND (c.content IS NULL OR g.id IS NULL OR g.deleted_at IS NOT NULL OR g.archived=1)""", (project,)).fetchone()
-        if removed:
-            raise Error(404, '项目组画布暂不可编辑')
+        check_document(db,project,require_live=not migrate)
     values = collection, key, owner, project, raw, None
     if migrate:
         db.execute('INSERT OR IGNORE INTO canvas_storage VALUES (?,?,?,?,?,?)', values)

@@ -39,8 +39,8 @@ byId('preview').onclick = async () => {
     const m = await call(importPath + 'preview', {method:'POST', body:file});
     if (byId('file').files[0] !== file) return;
     byId('summary').textContent = group === null
-      ? `${m.name} · ${m.characters} 个角色、${m.stories} 条剧情、${m.assets} 项媒体、${m.relations} 条正式关系`
-      : `${m.name} · ${m.works} 部作品、${m.appearances} 条登场记录、${m.reports} 份报告、${m.relations} 条跨作品关系`;
+      ? `${m.name} · ${m.characters} 个角色、${m.stories} 条剧情、${m.assets} 项媒体、${m.relations} 条正式关系、${m.timeline} 个事件、${m.canvases} 个画布`
+      : `${m.name} · ${m.works} 部作品、${m.appearances} 条登场记录、${m.reports} 份报告、${m.relations} 条跨作品关系、组内画布 ${m.canvases.length} 个 ${m.canvases.join("、")}`;
     verified = file; byId('commit').disabled = false; report('');
   } catch (error) { report(error.message); }
 };
@@ -51,6 +51,7 @@ byId('commit').onclick = async () => {
     const p = await call(importPath + 'commit', {method:'POST', body:verified});
     byId('projects').add(new Option(p.name, p.id)); byId('download').disabled = false; verified = null;
     report(group === null ? `已创建项目「${p.name}」，返回工作区即可浏览。` : `已创建项目组「${p.name}」。`);
+    byId('feedback').append(' 已核对 ' + p.counts.canvases + ' 个画布' + (group===null?'、'+p.counts.timeline+' 个事件。':'。'));
     if (group !== null) {
       const open = document.createElement('a');
       open.href = '/groups.html?group=' + encodeURIComponent(p.id);

@@ -4,7 +4,7 @@ from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from archive_app.ai import ai_config, worldview
+from archive_app.ai import ai_config, worldview, usage
 from archive_app.common import Error
 
 
@@ -61,6 +61,10 @@ def complete(text, instructions, *, history=(), schema=None, max_tokens=1600, co
                                           'strict': True, 'schema': schema}}
     limit = 2 * 1024 * 1024 if schema else 256 * 1024
     try:
+        ticket=usage.reserve(config['model'],payload)
+        if ticket and ticket[3] is not None:
+            field='max_completion_tokens' if chat else 'max_output_tokens'
+            payload[field]=min(payload.get(field,max_tokens),ticket[3])
         with open_text(connection, payload) as response:
             raw = response.read(limit + 1)
         if len(raw) > limit:
@@ -76,6 +80,7 @@ def complete(text, instructions, *, history=(), schema=None, max_tokens=1600, co
                 raise Error(502, '模型未完成回答，请缩短输入后再试')
             answer = '\n'.join(part['text'] for msg in result['output'] for part in msg.get('content', [])
                                if part.get('type') == 'output_text').strip()
+        usage.finish(ticket,result,answer)
         if not answer or (not schema and len(answer) > 16000):
             raise Error(502, '模型回答为空或过长')
         return answer

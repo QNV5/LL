@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from archive_app.ai.text import complete
+from archive_app.ai import usage
 from archive_app.common import Error
 from archive_app.domain.core import RELATION_TYPES as TYPES, SYMMETRIC_RELATIONS as SYMMETRIC, get_project, now
 from archive_app.paths import SCHEMAS
@@ -40,14 +41,6 @@ def init(db):
       claim TEXT,attempts INTEGER DEFAULT 0,error TEXT DEFAULT '',result_count INTEGER DEFAULT 0,
       FOREIGN KEY(project_id,character_id) REFERENCES characters(project_id,id));
     CREATE INDEX IF NOT EXISTS jobs_queue ON analysis_jobs(status,lease,created_at);
-    CREATE TABLE IF NOT EXISTS relationships (
-      id TEXT PRIMARY KEY,project_id TEXT NOT NULL,source_id TEXT NOT NULL,target_id TEXT NOT NULL,
-      type TEXT NOT NULL,description TEXT NOT NULL,strength INTEGER NOT NULL,temporal_status TEXT NOT NULL,
-      revision INTEGER NOT NULL DEFAULT 1,origin TEXT NOT NULL,evidence TEXT NOT NULL DEFAULT '{}',
-      created_at TEXT NOT NULL,updated_at TEXT NOT NULL,CHECK(source_id<>target_id),
-      UNIQUE(project_id,source_id,target_id,type,temporal_status),
-      FOREIGN KEY(project_id,source_id) REFERENCES characters(project_id,id),
-      FOREIGN KEY(project_id,target_id) REFERENCES characters(project_id,id));
     CREATE TABLE IF NOT EXISTS suggestions (
       id TEXT PRIMARY KEY,project_id TEXT NOT NULL,job_id TEXT REFERENCES analysis_jobs(id),
       source_id TEXT NOT NULL,target_id TEXT NOT NULL,type TEXT NOT NULL,description TEXT NOT NULL,
@@ -75,6 +68,27 @@ def init(db):
       UPDATE analysis_jobs SET status='superseded',claim=NULL WHERE project_id=NEW.id AND status IN ('queued','running');
     END;
     ''')
+    # The old table-level UNIQUE constraint also covered trashed rows. Rebuild atomically.
+    columns = [r[1] for r in db.execute('PRAGMA table_info(relationships)')]
+    legacy = columns and 'deleted_at' not in columns
+    if legacy:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('ALTER TABLE relationships RENAME TO legacy_relationships')
+    db.execute("""    CREATE TABLE IF NOT EXISTS relationships (
+      id TEXT PRIMARY KEY,project_id TEXT NOT NULL,source_id TEXT NOT NULL,target_id TEXT NOT NULL,
+      type TEXT NOT NULL,description TEXT NOT NULL,strength INTEGER NOT NULL,temporal_status TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,origin TEXT NOT NULL,evidence TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,updated_at TEXT NOT NULL,story_id TEXT,deleted_at TEXT,CHECK(source_id<>target_id),
+      FOREIGN KEY(project_id,story_id) REFERENCES stories(project_id,id),
+      FOREIGN KEY(project_id,source_id) REFERENCES characters(project_id,id),
+      FOREIGN KEY(project_id,target_id) REFERENCES characters(project_id,id));
+    """)
+    if legacy:
+        names = ','.join(columns)
+        db.execute(f'INSERT INTO relationships({names}) SELECT {names} FROM legacy_relationships')
+        db.execute('DROP TABLE legacy_relationships')
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS unique_live_edge ON relationships(
+        project_id, source_id, target_id, type, temporal_status, ifnull(story_id,'')) WHERE deleted_at IS NULL""")
     if 'story_id' not in {r[1] for r in db.execute('PRAGMA table_info(analysis_jobs)')}:
         db.execute('ALTER TABLE analysis_jobs ADD COLUMN story_id TEXT REFERENCES stories(id)')
     db.execute('CREATE INDEX IF NOT EXISTS jobs_story ON analysis_jobs(project_id,story_id,status)')
@@ -95,17 +109,23 @@ def init(db):
        UPDATE analysis_jobs SET status='superseded',claim=NULL WHERE story_id=NEW.id AND status IN ('queued','running'); END''')
 
 
-def enqueue(db,p,character_id):
+def _schedule(db,key,manual):
+    db.execute('UPDATE analysis_jobs SET lease=?,updated_at=? WHERE id=?',
+               (0 if manual else time.time()+30,now(),key))
+    return key
+
+
+def enqueue(db,p,character_id,manual=False):
     project=get_project(db,p)
     c=db.execute('SELECT id FROM characters WHERE id=? AND project_id=? AND deleted_at IS NULL',(character_id,p)).fetchone()
     if not c or project['archived'] or project['ai_mode']=='off':
         return None
     existing=db.execute("SELECT id FROM analysis_jobs WHERE project_id=? AND character_id=? AND story_id IS NULL AND mode=? AND status='queued'",(p,character_id,project['ai_mode'])).fetchone()
     if existing:
-        return existing['id']
+        return _schedule(db,existing['id'],manual)
     key=uid()
     db.execute('INSERT INTO analysis_jobs(id,project_id,character_id,mode,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',(key,p,character_id,project['ai_mode'],'queued',now(),now()))
-    return key
+    return _schedule(db,key,manual)
 
 
 def names(row):
@@ -155,12 +175,12 @@ def enqueue_story(db, project_id, story_id, manual=False):
         return None
     existing = db.execute("SELECT id FROM analysis_jobs WHERE project_id=? AND story_id=? AND mode=? AND status='queued'", (project_id, story_id, project['ai_mode'])).fetchone()
     if existing:
-        return existing['id']
+        return _schedule(db,existing['id'],manual)
     job_id = uid()
     # Legacy job tables require a character FK. story_id identifies the actual subject.
     db.execute('INSERT INTO analysis_jobs(id,project_id,character_id,story_id,mode,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
                (job_id,project_id,data['characters'][0]['id'],story_id,project['ai_mode'],'queued',now(),now()))
-    return job_id
+    return _schedule(db,job_id,manual)
 
 
 def snapshot(db,p,focus):
@@ -264,6 +284,10 @@ def cloud(data):
     return output['relationships']
 
 
+def symmetric(db,p,kind):
+    return kind in SYMMETRIC or kind in get_project(db,p)['symmetric_types']
+
+
 def _edge(db,p,value):
     result={k:value.get(k) for k in ('source_id','target_id','type','description','strength','temporal_status')}
     for key in ('source_id','target_id','type','description','temporal_status'):
@@ -276,26 +300,30 @@ def _edge(db,p,value):
     ids=(result['source_id'],result['target_id'])
     if db.execute('SELECT count(*) FROM characters WHERE project_id=? AND deleted_at IS NULL AND id IN (?,?)',(p,*ids)).fetchone()[0]!=2:
         raise Error(400,'请选择本项目内可用的两个角色')
-    if result['type'] in SYMMETRIC:
+    result['story_id'] = value.get('story_id') or None
+    if result['story_id'] and (not isinstance(result['story_id'],str) or not db.execute(
+            'SELECT 1 FROM stories WHERE project_id=? AND id=? AND deleted_at IS NULL',(p,result['story_id'])).fetchone()):
+        raise Error(409,'请先恢复关联剧情')
+    if symmetric(db,p,result['type']):
         result['source_id'],result['target_id']=sorted(ids)
     return result
 
 
 def _matching(db,p,v):
-    return db.execute('SELECT * FROM relationships WHERE project_id=? AND source_id=? AND target_id=? AND type=? AND temporal_status=?',(p,v['source_id'],v['target_id'],v['type'],v['temporal_status'])).fetchone()
+    return db.execute('SELECT * FROM relationships WHERE project_id=? AND source_id=? AND target_id=? AND type=? AND temporal_status=? AND story_id IS ? AND deleted_at IS NULL',(p,v['source_id'],v['target_id'],v['type'],v['temporal_status'],dict(v).get('story_id'))).fetchone()
 
 
 def _persist(db,p,v,origin,evidence=None,existing=None):
     found=_matching(db,p,v)
     if found and (not existing or found['id']!=existing['id']):
         raise Error(409,'相同端点、类型和时间的关系已存在')
-    values=(v['source_id'],v['target_id'],v['type'],v['description'],v['strength'],v['temporal_status'],origin,packed(evidence or {}),now())
+    values=(v['source_id'],v['target_id'],v['type'],v['description'],v['strength'],v['temporal_status'],origin,packed(evidence or {}),now(),v["story_id"])
     if existing:
         key=existing['id']
-        db.execute('UPDATE relationships SET source_id=?,target_id=?,type=?,description=?,strength=?,temporal_status=?,origin=?,evidence=?,updated_at=?,revision=revision+1 WHERE project_id=? AND id=?',(*values,p,key))
+        db.execute('UPDATE relationships SET source_id=?,target_id=?,type=?,description=?,strength=?,temporal_status=?,origin=?,evidence=?,updated_at=?,story_id=?,revision=revision+1 WHERE project_id=? AND id=?',(*values,p,key))
     else:
         key=uid()
-        db.execute('INSERT INTO relationships(source_id,target_id,type,description,strength,temporal_status,origin,evidence,updated_at,project_id,id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(*values,p,key,now()))
+        db.execute('INSERT INTO relationships(source_id,target_id,type,description,strength,temporal_status,origin,evidence,updated_at,story_id,project_id,id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(*values,p,key,now()))
     return key
 
 
@@ -304,8 +332,19 @@ def _is_current(db,p,deps):
         if table not in ('characters','stories'):
             return False
         row=db.execute(f'SELECT revision FROM {table} WHERE project_id=? AND id=? AND deleted_at IS NULL',(p,key)).fetchone()
-        if not row or row[0]!=version:
+        if not row:
             return False
+        if row[0] != version:
+            if table != 'characters':
+                return False
+            # Existing dependencies and quotations keep their original revision numbers.
+            history = db.execute("""SELECT snapshot FROM characters_revisions
+                WHERE project_id=? AND entity_id=? AND revision IN (?,?)""",(p,key,version,row[0])).fetchall()
+            if len(history) != 2:
+                return False
+            before, after = (json.loads(r[0]) for r in history)
+            if any(before.get(field) != after.get(field) for field in ('name','aliases',*FIELDS)):
+                return False
     return True
 
 
@@ -351,6 +390,12 @@ def _expire(db,p):
             db.execute("UPDATE suggestions SET status='superseded' WHERE id=?",(r['id'],))
 
 
+def _analysis_content(data):
+    if not data:
+        return None
+    return {**data,'evidence':[{k:v for k,v in item.items() if k!='revision'} for item in data['evidence']]}
+
+
 def worker_once(connect):
     with closing(connect()) as db:
         with db:
@@ -384,7 +429,12 @@ def worker_once(connect):
                             renewed=db.execute('UPDATE analysis_jobs SET lease=? WHERE id=? AND claim=?',(time.time()+120,job['id'],claim)).rowcount
                         if not renewed:
                             return True
-                    result=offline(batch) if job['mode']=='offline' else cloud(batch)
+                    if job['mode']=='offline':
+                        result=offline(batch)
+                    else:
+                        path=db.execute('PRAGMA database_list').fetchone()[2]
+                        with usage.scope(path,p,'relationships'):
+                            result=cloud(batch)
                     items.append((batch,result))
                 status='succeeded'
             except ConnectionError as exc:
@@ -399,7 +449,7 @@ def worker_once(connect):
             count=0
             if status=='succeeded':
                 current=db.execute('SELECT ai_mode,archived,deleted_at FROM projects WHERE id=?',(p,)).fetchone()
-                if not current or current['archived'] or current['deleted_at'] or current['ai_mode']!=job['mode'] or read_input()!=data:
+                if not current or current['archived'] or current['deleted_at'] or current['ai_mode']!=job['mode'] or _analysis_content(read_input())!=_analysis_content(data):
                     status='superseded'
                     if current and not current['archived'] and not current['deleted_at'] and current['ai_mode']==job['mode']:
                         if job['story_id']:
@@ -415,7 +465,7 @@ def worker_once(connect):
 def _view(db,p,r,suggestion=False):
     v=dict(r)
     v['evidence']=json.loads(v['evidence']); v['quote']=v['evidence'].get('quote','')
-    v['type_label']=TYPES.get(v['type'], v['type'].removeprefix('custom:')); v['symmetric']=v['type'] in SYMMETRIC
+    v['type_label']=TYPES.get(v['type'], v['type'].removeprefix('custom:')); v['symmetric']=symmetric(db,p,v['type'])
     if suggestion:
         deps=json.loads(v.pop('deps')); v.pop('signature')
         if v['status']=='accepted':
@@ -428,11 +478,16 @@ def _view(db,p,r,suggestion=False):
     elif v['evidence']:
         evidence=v['evidence']
         v['evidence_current']=_is_current(db,p,[(evidence['kind'],evidence['entity_id'],evidence['revision'])])
+        if not v['evidence_current']:
+            source = db.execute(f"SELECT deleted_at FROM {evidence['kind']} WHERE project_id=? AND id=?",
+                                (p,evidence['entity_id'])).fetchone() if evidence['kind'] in ('characters','stories') else None
+            v['evidence_state'] = 'deleted' if not source or source[0] else 'modified'
     return v
 
 
 def _list(db,p,table,body):
-    rows=db.execute(f'''SELECT r.*,a.name AS source_name,b.name AS target_name FROM {table} r JOIN characters a ON r.source_id=a.id AND a.project_id=r.project_id JOIN characters b ON r.target_id=b.id AND b.project_id=r.project_id WHERE r.project_id=? AND a.deleted_at IS NULL AND b.deleted_at IS NULL ORDER BY r.created_at DESC,r.id''',(p,))
+    visible = 'AND r.deleted_at IS NULL' if table == 'relationships' else ''
+    rows=db.execute(f'''SELECT r.*,a.name AS source_name,b.name AS target_name FROM {table} r JOIN characters a ON r.source_id=a.id AND a.project_id=r.project_id JOIN characters b ON r.target_id=b.id AND b.project_id=r.project_id WHERE r.project_id=? AND a.deleted_at IS NULL AND b.deleted_at IS NULL {visible} ORDER BY r.created_at DESC,r.id''',(p,))
     return [v for r in rows if not body.get('character_id') or body['character_id'] in (r['source_id'],r['target_id']) for v in [_view(db,p,r,table=='suggestions')] if not body.get('status') or body['status']==v.get('status')]
 
 
@@ -446,14 +501,30 @@ def handle(db,method,parts,body):
         return {'id':key,'job_id':key,'story_id':tail[1],'status':'queued'}
     if section=='characters' and len(tail)==3 and tail[2] in ('analysis','relationship-analysis','analyze') and method=='POST':
         get_project(db,p,write=True)
-        key=enqueue(db,p,tail[1]);
+        key=enqueue(db,p,tail[1],manual=True)
         if not key: raise Error(409,'角色不可用或项目已关闭分析')
         return {'id':key,'job_id':key,'status':'queued'}
+    if section=='analysis-batch' and method=='POST':
+        get_project(db,p,write=True)
+        ids=[]; skipped=[]
+        for kind in ('characters','stories'):
+            selected=body.get(kind,[])
+            if not isinstance(selected,list) or len(selected)>1000 or any(not isinstance(v,str) for v in selected):
+                raise Error(422,'分析范围无效')
+            for key in dict.fromkeys(selected):
+                try:
+                    job=(enqueue if kind=='characters' else enqueue_story)(db,p,key,manual=True)
+                except Error as exc:
+                    skipped.append({'id':key,'reason':str(exc)})
+                else:
+                    if job: ids.append(job)
+                    else: skipped.append({'id':key,'reason':'角色不可用或未启用分析'})
+        return {'jobs':ids,'skipped':skipped}
     if section not in ('relationships','relations','suggestions','analysis-jobs','jobs','relationship-types','graph'):
         return NotImplemented
     get_project(db,p,write=method!='GET')
     if section=='relationship-types' and method=='GET':
-        return [{'code':k,'name':v,'symmetric':k in SYMMETRIC} for k,v in (TYPES | get_project(db,p)['custom_options'].get('relation_type', {})).items()]
+        return [{'code':k,'name':v,'symmetric':symmetric(db,p,k)} for k,v in (TYPES | get_project(db,p)['custom_options'].get('relation_type', {})).items()]
     if section=='graph' and method=='GET':
         return {'nodes':[dict(r) for r in db.execute('SELECT id,name FROM characters WHERE project_id=? AND deleted_at IS NULL',(p,))], 'edges':_list(db,p,'relationships',body)}
     if section in ('jobs','analysis-jobs') and method=='GET':
@@ -462,7 +533,7 @@ def handle(db,method,parts,body):
           j.mode,j.status,j.result_count,j.error,j.created_at,j.updated_at FROM analysis_jobs j
           JOIN characters c ON c.id=j.character_id LEFT JOIN stories s ON s.id=j.story_id AND s.project_id=j.project_id
           WHERE j.project_id=? AND ((j.story_id IS NULL AND c.deleted_at IS NULL) OR (j.story_id IS NOT NULL AND s.deleted_at IS NULL))
-          ORDER BY j.created_at DESC LIMIT 100''',(p,)).fetchall()
+          ORDER BY j.updated_at DESC LIMIT 2000''',(p,)).fetchall()
         return [dict(r) for r in jobs]
     table='suggestions' if section=='suggestions' else 'relationships'
     if section not in ('relationships','relations','suggestions'):
@@ -476,10 +547,18 @@ def handle(db,method,parts,body):
         return NotImplemented
     row=db.execute('SELECT * FROM '+table+' WHERE project_id=? AND id=?',(p,tail[1])).fetchone()
     if not row: raise Error(404,'未找到该记录')
+    if table=='relationships' and row['deleted_at']:
+        if tail[2:]!=['restore'] or method!='POST':
+            raise Error(404,'关系已删除')
+        v=_edge(db,p,dict(row))
+        if _matching(db,p,v):
+            raise Error(409,'已有相同关系，请先核对')
+        db.execute('UPDATE relationships SET deleted_at=NULL,updated_at=?,revision=revision+1 WHERE id=?',(now(),row['id']))
+        return {'id':row['id']}
     if table=='relationships' and len(tail)==2 and method in ('PATCH','DELETE'):
         if body.get('revision')!=row['revision']: raise Error(409,'关系已变化，请刷新版本')
         if method=='DELETE':
-            db.execute('DELETE FROM relationships WHERE id=?',(row['id'],)); return {'id':row['id']}
+            db.execute('UPDATE relationships SET deleted_at=?,revision=revision+1 WHERE id=?',(now(),row['id'])); return {'id':row['id']}
         v=_edge(db,p,{**dict(row),**body}); _persist(db,p,v,'manual',json.loads(row['evidence']),row)
         return {'id':row['id'],**v,'revision':row['revision']+1}
     if table=='suggestions' and method in ('POST','PATCH'):
@@ -497,9 +576,9 @@ def handle(db,method,parts,body):
                 raise Error(409,'对应的正式关系已经变化，请手动复核')
             edits=body.get('edits',body)
             if not isinstance(edits,dict): raise Error(400,'关系修改格式不正确')
-            editable=('source_id','target_id','type','description','strength','temporal_status')
+            editable=('source_id','target_id','type','description','strength','temporal_status','story_id')
             v=_edge(db,p,{**dict(row),**{k:edits[k] for k in editable if k in edits}})
-            if existing and any(v[k]!=existing[k] for k in ('source_id','target_id','type','temporal_status')):
+            if existing and any(v[k]!=existing[k] for k in ('source_id','target_id','type','temporal_status','story_id')):
                 existing=None  # A redirected proposal must leave the original relationship intact.
             relationship_id=_persist(db,p,v,'reviewed',json.loads(row['evidence']),existing)
             db.execute('INSERT INTO suggestion_reviews(suggestion_id,relationship_id,confirmed_fields) VALUES(?,?,?)',

@@ -1442,3 +1442,22 @@ ll-rich-editor:has(textarea[name="content"]), #worldview-preview { --rich-height
   .agent-composer .agent-bar small { flex: 1 1 165px; }
   .agent-message.mine, .agent-message.scene-message { max-width: 96%; }
 }
+
+/* Project editing and review */
+.link-fields.checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: 12px; }
+.link-fields > div { min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.link-fields > div:not(:has(input:checked)) > .actions { display: none; }
+.link-fields .actions .field { flex: 1 1 130px; }
+.link-fields .actions .field:has(input[type=number]) { flex: 0 1 75px; }
+.link-fields .field input { width: 100%; min-width: 0; }
+#conflict { border: 2px solid var(--accent); margin-bottom: 18px; }
+#conflict .prose, #world-compare .prose { white-space: pre-wrap; max-height: 38vh; overflow: auto; }
+#world-compare del, #conflict del { color: var(--red); }
+#world-compare ins, #conflict ins { background: var(--pale); color: var(--accent); }
+#chapter-directory { margin-block: 15px; }
+#chapter-directory h3 { background: var(--pale); padding: 8px 12px; }
+.chapter-line[draggable=true] { cursor: grab; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.chapter-line[draggable=true]:hover { background: var(--pale); }
+#chat-select { max-width: min(240px, 80vw); }
+#entry-members .form-grid { padding: 10px 0; border-bottom: 1px solid var(--line); }
+#review-progress { white-space: pre-wrap; }

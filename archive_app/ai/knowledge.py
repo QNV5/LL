@@ -44,17 +44,19 @@ def _rows(db, project, kind, record_id):
         visible, order = 'r.deleted_at IS NULL', 'r.sort_order,r.updated_at DESC'
     elif kind == 'relationships':
         sql = '''SELECT r.id,r.revision,a.name AS source,b.name AS target,r.type,r.description,
-            r.strength,r.temporal_status FROM relationships r
+            r.strength,r.temporal_status,s.name AS story,EXISTS(SELECT 1 FROM json_each(p.symmetric_types)
+                WHERE value=r.type) AS symmetric FROM relationships r JOIN projects p ON p.id=r.project_id
+            LEFT JOIN stories s ON s.id=r.story_id AND s.project_id=r.project_id
             JOIN characters a ON a.project_id=r.project_id AND a.id=r.source_id
             JOIN characters b ON b.project_id=r.project_id AND b.id=r.target_id'''
-        visible, order = 'a.deleted_at IS NULL AND b.deleted_at IS NULL', 'r.updated_at DESC'
+        visible, order = 'r.deleted_at IS NULL AND a.deleted_at IS NULL AND b.deleted_at IS NULL AND s.deleted_at IS NULL', 'r.updated_at DESC'
     elif kind == 'timeline':
         sql = '''SELECT r.id,r.revision,r.title AS name,r.moment,r.description,s.name AS story,
             (SELECT group_concat(c.name,'、') FROM timeline_cast t JOIN characters c
             ON c.project_id=t.project_id AND c.id=t.character_id AND c.deleted_at IS NULL
             WHERE t.project_id=r.project_id AND t.event_id=r.id) AS cast_names FROM timeline_events r
             LEFT JOIN stories s ON s.project_id=r.project_id AND s.id=r.story_id AND s.deleted_at IS NULL'''
-        visible, order = '1', 'r.sort_order'
+        visible, order = 'r.deleted_at IS NULL', 'r.sort_order'
     else:
         raise Error(400, '不支持的资料类型')
     sql += f' WHERE r.project_id=? AND {visible}'
@@ -80,9 +82,9 @@ def _document(row, kind):
                   '角色': row['cast_names'], '摘要': row['summary'], '正文': row['content']}
     elif kind == 'relationships':
         relation = core.RELATION_TYPES.get(row['type'], row['type'].removeprefix('custom:'))
-        arrow = '↔' if row['type'] in core.SYMMETRIC_RELATIONS else '→'
+        arrow = '↔' if row['symmetric'] or row['type'] in core.SYMMETRIC_RELATIONS else '→'
         title = f"{row['source']} {arrow} {row['target']} · {relation}"
-        fields = {'强度': row['strength'], '时间状态': row['temporal_status'], '说明': row['description']}
+        fields = {'剧情':row['story'],'强度': row['strength'], '时间状态': row['temporal_status'], '说明': row['description']}
     else:
         title = row['name']
         fields = {'时间': row['moment'], '角色': row['cast_names'], '剧情': row['story'], '事件': row['description']}

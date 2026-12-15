@@ -22,36 +22,51 @@ def init(db):
     ''')
 
 
+    if 'branch' not in {r[1] for r in db.execute('PRAGMA table_info(timeline_events)')}:
+        db.execute("ALTER TABLE timeline_events ADD COLUMN branch TEXT NOT NULL DEFAULT ''")
+    if 'deleted_at' not in {r[1] for r in db.execute('PRAGMA table_info(timeline_events)')}:
+        db.execute('ALTER TABLE timeline_events ADD COLUMN deleted_at TEXT')
+
+
 def listing(db, project):
     rows = {}
     for row in db.execute('''SELECT e.*, s.id AS visible_story FROM timeline_events e LEFT JOIN stories s
-            ON e.story_id=s.id AND s.deleted_at IS NULL WHERE e.project_id=? ORDER BY e.sort_order,e.rowid''',(project,)):
+            ON e.story_id=s.id AND s.deleted_at IS NULL WHERE e.project_id=? AND e.deleted_at IS NULL ORDER BY e.sort_order,e.rowid''',(project,)):
         event = dict(row)
         event['story_id'] = event.pop('visible_story')
         event['character_ids'] = []
         rows[event['id']] = event
     for eid,cid in db.execute('''SELECT t.event_id,t.character_id FROM timeline_cast t JOIN characters c
             ON c.id=t.character_id WHERE t.project_id=? AND c.deleted_at IS NULL''',(project,)):
-        rows[eid]['character_ids'].append(cid)
+        if eid in rows:
+            rows[eid]['character_ids'].append(cid)
     return list(rows.values())
 
 
 def handle(db, method, parts, body):
-    if len(parts) not in (3,4) or parts[0]!='projects' or parts[2]!='timeline':
+    if len(parts) not in (3,4,5) or parts[0]!='projects' or parts[2]!='timeline':
         return NotImplemented
     project = parts[1]
     core.get_project(db, project, write=method!='GET')
+    if parts[4:]==['restore'] and method=='POST':
+        eid=parts[3]
+        row=db.execute('SELECT * FROM timeline_events WHERE project_id=? AND id=? AND deleted_at IS NOT NULL',(project,eid)).fetchone()
+        if not row: raise Error(404,'未找到待恢复的事件')
+        if row['story_id']: core.entity(db,'stories',project,row['story_id'])
+        core._member_ids(db,project,[r[0] for r in db.execute('SELECT character_id FROM timeline_cast WHERE project_id=? AND event_id=?',(project,eid))])
+        db.execute('UPDATE timeline_events SET deleted_at=NULL,revision=revision+1 WHERE id=?',(eid,))
+        return {'id':eid}
     if len(parts)==3 and method=='GET':
         return listing(db,project)
     if (len(parts),method) not in ((3,'POST'),(4,'PATCH'),(4,'DELETE')):
         raise Error(405,'时间线不支持该操作')
     eid = parts[3] if len(parts)==4 else core.new_id()
     if len(parts)==4:
-        row=db.execute('SELECT revision FROM timeline_events WHERE project_id=? AND id=?',(project,eid)).fetchone()
+        row=db.execute('SELECT revision FROM timeline_events WHERE project_id=? AND id=? AND deleted_at IS NULL',(project,eid)).fetchone()
         if not row: raise Error(404,'事件不存在')
         core._require_revision(body,row[0])
     if method=='DELETE':
-        db.execute('DELETE FROM timeline_events WHERE project_id=? AND id=?',(project,eid))
+        db.execute('UPDATE timeline_events SET deleted_at=?,revision=revision+1 WHERE project_id=? AND id=?',(core.now(),project,eid))
         return {'id':eid}
     text=[core._text(body.get(k,''),k,limit,k=='title') for k,limit in [('title',120),('moment',120),('description',4000)]]
     members=core._member_ids(db,project,body.get('character_ids',[]))
@@ -65,6 +80,7 @@ def handle(db, method, parts, body):
     else:
         db.execute('UPDATE timeline_events SET title=?,moment=?,description=?,sort_order=?,story_id=?,revision=revision+1 WHERE project_id=? AND id=?',args)
         db.execute('DELETE FROM timeline_cast WHERE event_id=?',(eid,))
+    db.execute('UPDATE timeline_events SET branch=? WHERE id=?',(core._text(body.get('branch',''),'分支',120),eid))
     db.executemany('INSERT INTO timeline_cast VALUES(?,?,?)',[(project,eid,c) for c in members])
     return {'id':eid}
 

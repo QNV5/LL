@@ -1,4 +1,8 @@
 import './rich-text.js';
+import {branches,chapterDirectory,wireDirectory,bindChapters} from './chapters.js';
+import {libraryPage, bindOrganizer, favorite, filterTools, customDetails, customFields, customValues, templateSelect, wireTemplates} from './organizer.js';
+import {reviewsPage,bindReviews} from './reviews.js';
+import {protectForm, finishDraft, submitEntity} from './drafts.js';
 import { renderMarkdown } from './markdown.js';
 import { worldviewPage, wireWorldview, leaveWorldview } from './worldview.js';
 import { bindSkill, skillPanel } from './project-skill.js';
@@ -77,11 +81,13 @@ const navs = {
   characters: ["◉", "角色"],
   stories: ["≡", "剧情"],
   worldview: ["◎", "世界观"],
+  library: ["◇","设定与模板"],
   assets: ["▧", "媒体库"],
   canvas: ["▱", "画布"],
   timeline: ["◷", "世界时间线"],
   relations: ["⌘", "图谱"],
   suggestions: ["✧", "分析"],
+  reviews: ["✓", "作品校对"],
   agent: ["✦", "对话"],
   search: ["⌕", "检索"],
   trash: ["▢", "回收站"],
@@ -147,8 +153,6 @@ export function field(key, title, val = "", kind = "text", extra = "") {
 export function select(key, title, items, current = "") {
   return `<label class="field">${esc(title)}<select name="${esc(key)}">${options(items, current)}</select></label>`;
 }
-const checkboxes = (key, items, selected = []) =>
-  `<div class="checks">${items.map((row) => `<label><input type="checkbox" name="${esc(key)}" value="${esc(row.id)}" ${selected.includes(row.id) ? "checked" : ""}> ${esc(displayName(row))}</label>`).join("") || "<small>当前项目还没有角色。</small>"}</div>`;
 export const displayName = (c) =>
   c ? [c.name, c.disambiguation].filter(Boolean).join(" · ") : "已删除角色";
 export function pathFor(suffix = "") {
@@ -196,21 +200,26 @@ export function modal(title, html, onSave = null, submit = "保存") {
     if (!onSave) return;
     const b = $("#submit-dialog");
     if (b.disabled) return;
+    const data = new FormData(e.target);
     b.disabled = true;
+    $("#editor-fields").inert = true;
     try {
-      await onSave(new FormData(e.target));
+      await onSave(data);
+      finishDraft(true);
       d.close();
     } catch (err) {
       $("#form-error").textContent = err.message;
     } finally {
       b.disabled = false;
+      $("#editor-fields").inert = false;
     }
   };
   wireCharacterFilters($("#editor-fields"));
   if (!d.open) d.showModal();
   $("#editor-fields").scrollTop = 0;
 }
-const dialogClose = () => $("#editor").close();
+const dialogClose = () => { if (!$("#submit-dialog").disabled && finishDraft()) $("#editor").close(); };
+$("#editor").oncancel = e => { e.preventDefault(); dialogClose(); };
 $("#close-dialog").onclick = dialogClose;
 $("#cancel-dialog").onclick = dialogClose;
 export const formObject = (f) => Object.fromEntries(f.entries());
@@ -246,6 +255,11 @@ function route() {
     state.projects.find((p) => p.id === selectedProject()) ||
     state.projects[0] ||
     null;
+  if (area!=='search') {
+    state.semanticRequested=false;
+    state.semanticResults=null;
+    state.searchMode='';
+  }
   state.area = Object.hasOwn(navs, area) ? area : "characters";
   state.id = id || "";
   state.tab = tab || "profile";
@@ -260,12 +274,12 @@ function route() {
       trashKind: "",
       tag: "",
       faction: "",
-      graphFocus: "",
+      searchScope:"", searchMode:"", semanticResults:null, timelineBranch:"", graphFocus: "", graphStory:"", showPending:false, branch:"", libraryKind:"",
       graphType: "",
       graphTime: "",
       mediaKind: "",
       mediaMember: "",
-      reviewMember: "",
+      reviewMember: "", reviewStory:"", reviewAll:false,
     });
   }
   if (state.project) saveSelectedProject(state.project.id);
@@ -273,8 +287,8 @@ function route() {
 function sidebar() {
   const s = $("#side");
   const groups = [
-    ["创作资料", ["characters", "stories", "worldview", "timeline", "assets", "canvas"]],
-    ["分析与检索", ["agent", "relations", "suggestions", "search"]],
+    ["创作资料", ["characters", "stories", "worldview", "library", "timeline", "assets", "canvas"]],
+    ["分析与检索", ["agent", "relations", "suggestions", "reviews", "search"]],
     ["项目管理", ["settings", "trash"]],
   ];
   const navigation = groups.map(([label, keys]) => {
@@ -349,13 +363,13 @@ export async function refresh() {
       return;
     }
     if (canvasOwner) return;
-    let rows = [[], [], []];
+    let rows = [[], [], [], {records:[],places:{}}];
     if (p && !["agent", "worldview"].includes(state.area))
       rows = await Promise.all(
-        ["/characters", "/stories", "/assets"].map((x) => projectAPI(x)),
+        ["/characters", "/stories", "/assets", "/organizer"].map((x) => projectAPI(x)),
       );
     if (request !== state.token) return;
-    [state.chars, state.stories, state.assets] = rows;
+    [state.chars, state.stories, state.assets, state.library] = rows;
     const content = await views[state.area]();
     if (request !== state.token) return;
     m.innerHTML =
@@ -392,12 +406,22 @@ function searchBar(hint, extras = "") {
 function wireView() {
   if (state.area === "worldview") wireWorldview();
   wireAgent();
+  wireDirectory();
+  if (state.area==='suggestions' && state.batch?.project===state.project?.id) {
+    const bar=document.querySelector('#archive-view progress');
+    if (bar && bar.value<bar.max) setTimeout(()=>{ if(bar.isConnected && !$('#editor').open) refresh(); },4000);
+  }
   wireCharacterFilters($("#main"));
   const f = $("#filters");
   if (f)
     f.onsubmit = (e) => {
       e.preventDefault();
       const data = formObject(new FormData(f));
+      if (state.area==='search') {
+        if (data.searchMode==='semantic' && data.query.trim() && !confirm('将检索词和所选项目的公开角色、剧情原文、素材标题及描述分批发送至文本模型，可能产生多次费用。继续？')) return;
+        state.semanticResults=null;
+        state.semanticRequested=data.searchMode==='semantic' && Boolean(data.query.trim());
+      }
       Object.assign(state, data, { page: 1 });
       refresh();
     };
@@ -431,6 +455,11 @@ function portrait(c) {
 function safeMediaURL(a) {
   return `/api/projects/${seg(state.project.id)}/assets/${seg(a.id)}/content`;
 }
+register('character-layout', () => {
+  Object.assign(state,formObject(new FormData($('#filters'))));
+  state.characterRows=!state.characterRows;
+  refresh();
+});
 function characterList() {
   const search = state.query.trim().toLocaleLowerCase();
   const matches = state.chars.filter(
@@ -456,6 +485,7 @@ function characterList() {
             .includes(search),
         )),
   );
+  state.matches = matches;
   const facets = (values) =>
     Object.fromEntries(
       [...new Set(values.filter(Boolean))].sort().map((v) => [v, v]),
@@ -463,7 +493,8 @@ function characterList() {
   return (
     heading(
       "角色",
-      editAllowed() ? btn("＋ 新增角色", "edit-char", "", "primary") : "",
+      btn(state.characterRows?'网格视图':'列表视图','character-layout') +
+      (editAllowed() ? btn('批量标签','tag-batch')+btn("＋ 新增角色", "edit-char", "", "primary") : ""),
     ) +
     (editAllowed() && !state.chars.length && !state.stories.length && !state.assets.length
       ? `<section class="panel"><h2>项目入门</h2><p>从角色人设或第一篇剧情开始，两者可以分别建立。需要自定义分类、配置 AI 或备份时，打开项目设置。</p><div class="actions">${btn("创建第一个角色", "edit-char")}${btn("写第一篇剧情", "edit-story")}${btn("打开项目设置", "nav", "settings")}</div></section>`
@@ -483,11 +514,11 @@ function characterList() {
           facets(state.chars.map((c) => c.faction)),
         ),
     ) +
-    `<div class="character-results"><span>共 ${state.chars.length} 位角色</span><span>当前匹配 ${matches.length} 位</span></div>` +
+    filterTools() + `<div class="character-results"><span>共 ${state.chars.length} 位角色</span><span>当前匹配 ${matches.length} 位</span></div>` +
     (matches.length
       ? pageList(
           matches,
-          (items) =>
+          (items) => state.characterRows ? '<div class="row-list">'+items.map(c=>'<article class="row panel">'+btn(displayName(c),'char',c.id,'title-btn')+'<span>'+esc([c.occupation,c.faction,...c.tags].filter(Boolean).join(' · '))+'</span>'+favorite('characters',c.id)+'</article>').join('')+'</div>' :
             `<div class="grid character-grid">${items
               .map((c) => {
                 const a = portrait(c);
@@ -525,7 +556,7 @@ async function characterPage() {
   const bar =
     heading(
       displayName(c),
-      btn("返回角色列表", "nav", "characters") + btn("带入对话", "agent-character", c.id) +
+      btn("返回角色列表", "nav", "characters") + favorite("characters",c.id) + btn("带入对话", "agent-character", c.id) +
         (editAllowed()
           ? btn("编辑角色", "edit-char", c.id, "primary") + btn("AI 角色插画", "illustrate-char", c.id) +
             btn("移至回收站", "delete-char", c.id, "danger")
@@ -557,7 +588,7 @@ async function characterPage() {
     );
   if (state.tab === "relations") return bar + (await characterRelations(c));
   const cover = portrait(c);
-  const basic = Object.entries(profileFields)
+  const basic = customDetails(c) + Object.entries(profileFields)
     .filter(([key]) => !['name','aliases','tags','role_kind','story_status'].includes(key))
     .map(([key,title]) => `<div><dt>${esc(title)}</dt><dd>${esc(c[key] || '—')}</dd></div>`).join('');
   return bar + `<div class="character-profile-layout">
@@ -579,6 +610,7 @@ async function characterPage() {
   </div>`;
 }
 async function editCharacter(id) {
+  const projectId = state.project.id;
   const c = id ? await projectAPI("/characters/" + seg(id)) : {};
   const core = Object.entries(profileFields).map(([k, v]) =>
     k === "role_kind"
@@ -595,7 +627,7 @@ async function editCharacter(id) {
   );
   modal(
     id ? "编辑角色" : "新增角色",
-    `<div class="form-grid">${core.join("")}</div>` +
+    (id?"":templateSelect()) + `<div class="form-grid">${core.join("")}${customFields(c)}</div>` +
       select("cover_asset_id", "角色封面", {"": "使用名字封面", ...Object.fromEntries(state.assets.filter(a => a.mime.startsWith("image/")).map(a => [a.id, a.title || a.name]))}, c.cover_asset_id || "") +
       '<p class="muted">可选择当前项目媒体库中的任意图片。不选择图片时显示角色名字，卡片尺寸保持不变。</p>' +
       field("wardrobe", "衣服库（每行一套，可写名称、颜色和款式，每套最多 120 字）", (c.wardrobe || []).join("\n"), "textarea") +
@@ -604,33 +636,40 @@ async function editCharacter(id) {
         .join("")}</div>`,
     async (f) => {
       const data = formObject(f);
+      delete data.template;
+      for (const k of Object.keys(data)) if (k.startsWith('custom.')) delete data[k];
+      data.custom_fields=customValues(f);
       data.wardrobe = data.wardrobe.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
       for (const k of ["aliases", "tags"])
         data[k] = data[k]
           .split(/[,，、\n]/)
           .map((x) => x.trim())
           .filter(Boolean);
-      if (id) data.revision = c.revision;
-      const saved = await projectAPI(
-        "/characters" + (id ? "/" + seg(id) : ""),
-        id ? "PATCH" : "POST",
-        data,
-      );
+      const norm = text=>text.trim().normalize('NFKC').toLocaleLowerCase();
+      const keys = new Set([data.name,...data.aliases].map(norm));
+      const conflicts = (await projectAPI('/characters')).filter(other=>other.id!==id &&
+        [other.name,...other.aliases].some(n=>keys.has(norm(n))));
+      if (conflicts.length && !confirm('姓名或别名与以下角色重复，请核对消歧说明。\n'+
+        conflicts.map(c=>displayName(c)+' · '+c.aliases.join('、')).join('\n')+'\n仍保留同名角色？')) throw Error('请修改姓名、别名或消歧说明');
+      const saved = await submitEntity("/characters" + (id ? "/" + seg(id) : ""),id,data,historyFields);
       notify("角色已保存");
       go("characters", saved.id);
     },
   );
+  protectForm(projectId,'characters',id,c);
+  wireTemplates();
 }
 register("edit-char", editCharacter);
 
 function storyRows(rows) {
   if (!rows.length) return empty("没有剧情条目");
-  return `<div class="row-list">${rows.map((s) => `<article class="row panel"><div>${btn(s.name, "story", s.id, "title-btn")}<div class="chat-markdown rich-reading">${renderMarkdown(s.summary)}</div><small>${esc(memberNames(s.character_ids))}</small></div><span class="chip">${esc(labels.story[s.kind])}</span></article>`).join("")}</div>`;
+  return `<div class="row-list">${rows.map((s) => `<article class="row panel"><div>${btn(s.name, "story", s.id, "title-btn")}<div class="chat-markdown rich-reading">${renderMarkdown(s.summary)}</div><small>${esc(memberNames(s.character_ids))}</small>${state.area==='characters' && s.participation?.[state.id]?'<p>参与方式 · '+esc(s.participation[state.id])+'</p>':''}</div><span class="chip">${esc(labels.story[s.kind])}</span></article>`).join("")}</div>`;
 }
 
 async function storyPage() {
   if (!state.id) {
     const matches = state.stories.filter((s) =>
+      (!state.branch || state.branch===(s.branch||'main')) &&
       (!state.storyKind || s.kind === state.storyKind) &&
       (!state.storyMember || s.character_ids.includes(state.storyMember)) &&
       [s.name, s.summary, s.content]
@@ -641,13 +680,13 @@ async function storyPage() {
     return (
       heading(
         "剧情",
-        editAllowed() ? btn("＋ 新增剧情", "edit-story", "", "primary") : "",
+        btn('全书导出','book-export')+(editAllowed() ? btn("＋ 新增剧情", "edit-story", "", "primary") : ""),
       ) +
       searchBar("搜索剧情标题、摘要或正文",
-        filterOptions("storyKind", "剧情类型", labels.story) +
+        filterOptions("branch","世界线",branches()) + filterOptions("storyKind", "剧情类型", labels.story) +
         filterOptions("storyMember", "涉及角色", Object.fromEntries(state.chars.map(c => [c.id, displayName(c)])))
       ) +
-      pageList(matches, storyRows)
+      filterTools() + chapterDirectory() + pageList(matches, storyRows)
     );
   }
   const s = await projectAPI("/stories/" + seg(state.id));
@@ -655,8 +694,9 @@ async function storyPage() {
   const placeSection = `<section class="panel"><h2>文中地点</h2>${places.locations === null
     ? (editAllowed() ? '<p>将本版剧情正文和已保存的世界观发送至已配置的 AI 接口，识别地点并提取原文引句。</p>' + btn('分析文中地点', 'analyze-locations', s.id) : '<p>本版尚无地点分析。</p>')
     : places.locations.length ? `<ul>${places.locations.map(place => `<li><strong>${esc(place.name)}</strong><blockquote>${esc(place.quote)}</blockquote></li>`).join('')}</ul>` : '<p>本版正文未识别出地点。</p>'}</section>`;
+  const due=state.library.records.filter(r=>r.kind==='clue' && !r.data.complete && r.data.expected===s.id);
   const controls =
-    btn("返回剧情列表", "nav", "stories") + btn("带入对话", "agent-story", s.id) +
+    btn("返回剧情列表", "nav", "stories") + favorite("stories",s.id) + btn("带入对话", "agent-story", s.id) +
     (editAllowed()
       ? btn("编辑剧情", "edit-story", s.id, "primary") + btn("AI 剧情插画", "illustrate-story", s.id) +
         (state.project.ai_mode !== "off" ? btn("根据本篇分析关系", "analyze-story", s.id) : "") +
@@ -664,7 +704,8 @@ async function storyPage() {
       : "");
   return (
     heading(s.name, controls) +
-    `<div class="story-detail-cards"><section class="panel"><h3>${esc(labels.story[s.kind])}</h3><div class="chat-markdown rich-reading story-summary">${renderMarkdown(s.summary)}</div><div class="chat-markdown rich-reading story-content">${renderMarkdown(s.content)}</div><h3>涉及角色</h3><div class="actions" data-person-list>${(s.character_ids || []).map((id) => btn(displayName(state.chars.find((c) => c.id === id)), "char", id)).join("") || "暂无"}</div></section>${placeSection}<section class="panel"><h2>场景媒体</h2>${editAllowed()?btn("上传场景素材","upload"):""}${mediaGrid(state.assets.filter(a=>a.story_ids?.includes(s.id)))}</section><section aria-label="文本版本"><h2>文本版本</h2>${await historyList("stories", s)}</section></div>`
+    (due.length?'<section class="panel">本章待回收伏笔 · '+esc(due.map(r=>r.name).join('、'))+btn('查看伏笔','manage-clues')+'</section>':'') +
+    `<div class="story-detail-cards"><section class="panel"><h3>${esc(labels.story[s.kind])}</h3><div class="chat-markdown rich-reading story-summary">${renderMarkdown(s.summary)}</div><div class="chat-markdown rich-reading story-content">${renderMarkdown(s.content)}</div><h3>涉及角色</h3><div class="actions" data-person-list>${(s.character_ids || []).map((id) => btn(displayName(state.chars.find((c) => c.id === id)), "char", id)+esc(s.participation?.[id])).join("") || "暂无"}</div></section>${placeSection}<section class="panel"><h2>场景媒体</h2>${editAllowed()?btn("上传场景素材","upload"):""}${mediaGrid(state.assets.filter(a=>a.story_ids?.includes(s.id)))}</section><section aria-label="文本版本"><h2>文本版本</h2>${await historyList("stories", s)}</section></div>`
   );
 }
 
@@ -687,6 +728,8 @@ export async function editStory(id, draft = null) {
     draft ? (id ? '审核草稿并更新剧情' : '保存为新剧情') : (id ? "编辑剧情" : "新增剧情"),
     field("name", "标题", s.name, "text", "required") +
       select("kind", "类型", labels.story, s.kind || "event") +
+      '<div class="form-grid">'+field('volume','卷名',s.volume)+field('branch','世界线（留空为主线）',s.branch)+
+      select('fork_id','分叉章节',{'':'无',...Object.fromEntries(state.stories.filter(r=>r.id!==id).map(r=>[r.id,r.name]))},s.fork_id)+'</div>'+
       field(
         "sort_order",
         "排列序号",
@@ -701,24 +744,22 @@ export async function editStory(id, draft = null) {
         <div class="prose" id="summary-preview" aria-live="polite"></div>
         <button type="button" id="apply-summary" hidden>采用此摘要</button></div>` +
       "<h3>涉及角色</h3>" +
-      checkboxes("character_ids", draft?.characters || state.chars, s.character_ids),
+      linkFields('character',draft?.characters || state.chars,s.character_ids,s.participation,true),
     async (f) => {
       if (project.id !== state.project?.id) throw new Error('项目已切换，请重新打开剧情');
       const data = {
         ...formObject(f),
         sort_order: Number(f.get("sort_order")),
         character_ids: f.getAll("character_ids"),
+        participation: Object.fromEntries(f.getAll('character_ids').map(key=>[key,f.get('caption.'+key)])),
       };
-      if (id) data.revision = s.revision;
-      const saved = await projectAPI(
-        "/stories" + (id ? "/" + seg(id) : ""),
-        id ? "PATCH" : "POST",
-        data,
-      );
+      for (const k of Object.keys(data)) if (k.startsWith('caption.')) delete data[k];
+      const saved = await submitEntity("/stories" + (id ? "/" + seg(id) : ""),id,data,historyFields);
       notify("剧情已保存");
       go("stories", saved.id);
     },
   );
+  protectForm(project.id,'stories',id,s,Boolean(draft));
   const generate = $("#generate-summary"), apply = $("#apply-summary"), preview = $("#summary-preview");
   const {content, summary} = generate.form.elements;
   const contentEditor = content.closest('ll-rich-editor');
@@ -752,11 +793,13 @@ export async function editStory(id, draft = null) {
   };
   apply.onclick = () => {
     summary.value = preview.textContent;
+    summary.dispatchEvent(new Event('input',{bubbles:true}));
     preview.textContent = "已填入摘要，可编辑后保存。";
     apply.hidden = true;
     summary.focus();
   };
 }
+register('manage-clues',()=>{state.libraryKind='clue';go('library');});
 register("edit-story", id => editStory(id));
 register("analyze-locations", async (id, button) => {
   const story = state.stories.find(item => item.id === id);
@@ -778,7 +821,7 @@ register("analyze-story", async (id) => {
 });
 
 const historyFields = {
-  cover_asset_id: "角色封面",
+  cover_asset_id: "角色封面",custom_fields:"自定义字段",participation:"参与说明",volume:"卷名",branch:"世界线",fork_id:"分叉章节",
   wardrobe: "衣服库",
   ...profileFields,
   ...descriptions,
@@ -797,6 +840,7 @@ function historyValue(k, v) {
       .map((id) => state.stories.find((s) => s.id === id)?.name || id)
       .join("、");
   if (Array.isArray(v)) return v.join("、");
+  if (v && typeof v==="object") return JSON.stringify(v);
   return (
     {
       kind: labels.story,
@@ -900,7 +944,7 @@ register("restore-version", async (n) => {
   const current = await projectAPI(base);
   modal(
     "还原历史版本",
-    `<p>将版本 ${esc(n)} 的文本内容保存为新版本。</p>`,
+    `<p>将版本 ${esc(n)} 的文本内容保存为新版本。${state.area === 'characters' ? '保留当前有效封面，无封面时显示姓名。' : ''}</p>`,
     async () => {
       await projectAPI(base + "/revisions/" + seg(n) + "/restore", "POST", {
         revision: current.revision,
@@ -913,7 +957,9 @@ register("restore-version", async (n) => {
 });
 
 function mediaPreview(a, large = false) {
-  const url = safeMediaURL(a),
+  const ready=a.preview?.status==='ready', original=safeMediaURL(a);
+  const url = ready && a.mime.startsWith('image/') && !large?original.replace(/content$/,'poster'):
+    ready && !a.mime.startsWith('image/')?original.replace(/content$/,'compatible'):original,
     name = esc(a.title || a.name);
   let control = "<span>文件</span>";
   if (a.mime.startsWith("image/"))
@@ -921,12 +967,25 @@ function mediaPreview(a, large = false) {
   if (a.mime.startsWith("audio/"))
     control = `<audio controls preload="none" src="${url}" aria-label="${name}"></audio>`;
   if (a.mime.startsWith("video/"))
-    control = `<video controls playsinline preload="metadata" src="${url}" aria-label="${name}"></video>`;
+    control = `<video ${ready?'poster="'+original.replace(/content$/,'poster')+'"':''} controls playsinline preload="metadata" src="${url}" aria-label="${name}"></video>`;
   return `<div class="media-preview ${large ? "large" : ""}">${control}</div>`;
 }
+function linkFields(kind,items,selected=[],details={},participation=false) {
+  return '<div class="checks link-fields">'+items.map(row=>{
+    const value=details?.[row.id];
+    return `<div><label><input type="checkbox" name="${kind}_ids" value="${esc(row.id)}" ${selected.includes(row.id)?'checked':''}> ${esc(displayName(row))}</label>
+      <div class="actions">${field('caption.'+row.id,participation?'参与方式':'说明',participation?value:value?.caption)}
+      ${participation?'':field('sort.'+row.id,'顺序',value?.sort_order || 0,'number')}</div></div>`;
+  }).join('')+'</div>';
+}
+function linkInfo(f,kind) {
+  return Object.fromEntries(f.getAll(kind+'_ids').map(id=>[id,{caption:f.get('caption.'+id),sort_order:Number(f.get('sort.'+id))}]));
+}
 function mediaGrid(rows) {
+  const detail=a=>state.area==='characters'?a.character_links?.[state.id]:state.area==='stories'?a.story_links?.[state.id]:null;
+  rows=[...rows].sort((a,b)=>(detail(a)?.sort_order||0)-(detail(b)?.sort_order||0));
   return rows.length
-    ? `<div class="grid">${rows.map((a) => `<article class="tile">${mediaPreview(a)}<div class="tile-body">${btn(a.title || a.name, "asset", a.id, "title-btn")}<p>${esc(labels.media[a.category])} · ${esc(memberNames(a.character_ids) || "项目共享")}</p>${a.outfit ? `<p>服装 · ${esc(a.outfit)}</p>` : ""}</div></article>`).join("")}</div>`
+    ? `<div class="grid">${rows.map((a) => `<article class="tile">${mediaPreview(a)}<div class="tile-body">${btn(a.title || a.name, "asset", a.id, "title-btn")}<p>${esc(labels.media[a.category])} · ${esc(memberNames(a.character_ids) || "项目共享")}</p>${detail(a)?.caption?'<p>'+esc(detail(a).caption)+'</p>':''}${a.outfit ? `<p>服装 · ${esc(a.outfit)}</p>` : ""}</div></article>`).join("")}</div>`
     : empty("没有媒体素材");
 }
 function mediaPage() {
@@ -939,7 +998,7 @@ function mediaPage() {
       (a) =>
         (!state.mediaKind || state.mediaKind === a.category) &&
         (!state.mediaMember || a.character_ids.includes(state.mediaMember)) &&
-        [a.title, a.name, memberNames(a.character_ids)]
+        [a.title, a.name, a.description,...a.tags,a.source,a.copyright,memberNames(a.character_ids)]
           .join(" ")
           .toLowerCase()
           .includes(state.query.toLowerCase()),
@@ -950,7 +1009,7 @@ function mediaPage() {
         "搜索素材名称或关联角色",
         filterOptions("mediaKind", "类别", labels.media) + filterOptions("mediaMember", "关联角色", Object.fromEntries(state.chars.map(c => [c.id, displayName(c)]))),
       ) +
-      pageList(rows, mediaGrid)
+      filterTools() + pageList(rows, mediaGrid)
     );
   }
   const a = state.assets.find((a) => a.id === state.id);
@@ -964,10 +1023,16 @@ function mediaPage() {
             btn("移至回收站", "delete-asset", a.id, "danger")
           : ""),
     ) +
-    `<div class="media-detail"><div class="media-detail-stage">${mediaPreview(a, true)}</div><section class="panel media-detail-info"><h2>素材信息</h2><dl><dt>文件名</dt><dd>${esc(a.name)}</dd><dt>类别</dt><dd>${esc(labels.media[a.category])}</dd><dt>大小</dt><dd>${esc((a.size / 1024).toFixed(1))} KB</dd>${a.outfit ? `<dt>服装</dt><dd>${esc(a.outfit)}</dd>` : ""}</dl><section class="media-associations"><h3>关联角色</h3><div class="actions" data-person-list>${a.character_ids.map(id => btn(displayName(state.chars.find(c => c.id === id)), "char", id)).join("") || "项目共享"}</div></section><section class="media-associations"><h3>关联剧情</h3><div class="actions">${(a.story_ids || []).map(id => btn(state.stories.find(s => s.id === id)?.name || "剧情", "story", id)).join("") || "暂无"}</div></section><div class="media-download"><a class="button" download="${esc(a.name)}" href="${safeMediaURL(a)}">下载原文件</a></div></section></div>`
+    `<div class="media-detail"><div class="media-detail-stage">${mediaPreview(a, true)}</div><section class="panel media-detail-info"><h2>素材信息</h2><p>${esc({ready:"预览已生成",failed:"预览失败",pending:"等待生成预览"}[a.preview?.status])} · ${esc(a.preview?.info)}</p>${editAllowed()?btn(a.preview?.status==="failed"?"重试预览":"生成预览","generate-preview",a.id):""}<p class="prose">${esc(a.description)}</p>${chips(a.tags)}<dl><dt>来源</dt><dd>${esc(a.source)}</dd><dt>版权</dt><dd>${esc(a.copyright)}</dd><dt>文件名</dt><dd>${esc(a.name)}</dd><dt>类别</dt><dd>${esc(labels.media[a.category])}</dd><dt>大小</dt><dd>${esc((a.size / 1024).toFixed(1))} KB</dd>${a.outfit ? `<dt>服装</dt><dd>${esc(a.outfit)}</dd>` : ""}</dl><section class="media-associations"><h3>关联角色</h3><div class="actions" data-person-list>${a.character_ids.map(id => btn(displayName(state.chars.find(c => c.id === id)), "char", id)).join("") || "项目共享"}</div></section><section class="media-associations"><h3>关联剧情</h3><div class="actions">${(a.story_ids || []).map(id => btn(state.stories.find(s => s.id === id)?.name || "剧情", "story", id)).join("") || "暂无"}</div></section><div class="media-download"><a class="button" download="${esc(a.name)}" href="${safeMediaURL(a)}">下载原文件</a></div></section></div>`
   );
 }
 register("asset", (id) => go("assets", id));
+register('generate-preview',async(id,b)=>{
+  b.disabled=true;
+  b.textContent='处理中…';
+  try { await projectAPI('/assets/'+seg(id)+'/preview','POST',{});await refresh(); }
+  finally { b.disabled=false; b.textContent='重试预览'; }
+});
 register("upload", (id) => {
   modal(
     "上传媒体",
@@ -994,6 +1059,10 @@ register("upload", (id) => {
       if (f.get("character_id"))
         params.set("character_id", f.get("character_id"));
       const a = await projectAPI("/assets?" + params, "POST", file);
+      const project=state.project.id;
+      projectAPI('/assets/'+seg(a.id)+'/preview','POST',{}).then(()=>{
+        if (state.project?.id===project && state.area==='assets' && state.id===a.id && !$('#editor').open) refresh();
+      }).catch(err=>notify(err.message));
       notify("上传完成");
       go("assets", a.id);
     },
@@ -1007,10 +1076,12 @@ register("edit-asset", (id) => {
     field("title", "标题", a.title, "text", "required") +
       select("category", "类别", labels.media, a.category) +
       "<h3>关联角色</h3>" +
-      checkboxes("character_ids", state.chars, a.character_ids) + "<h3>关联剧情</h3>" + checkboxes("story_ids", state.stories, a.story_ids || []),
+      linkFields('character',state.chars,a.character_ids,a.character_links) + '<h3>关联剧情</h3>' + linkFields('story',state.stories,a.story_ids,a.story_links) +
+      field('description','描述',a.description,'textarea') + field('tags','标签（逗号分隔）',a.tags.join('，')) + field('source','来源',a.source) + field('copyright','版权备注',a.copyright),
     async (f) => {
       await projectAPI("/assets/" + seg(id), "PATCH", {
-        title: f.get("title"),
+        title: f.get("title"),description:f.get('description'),tags:f.get('tags').split(/[,，、]/),source:f.get('source'),copyright:f.get('copyright'),
+        character_links:linkInfo(f,'character'),story_links:linkInfo(f,'story'),
         category: f.get("category"),
         story_ids: f.getAll("story_ids"),
         character_ids: f.getAll("character_ids"),
@@ -1022,6 +1093,7 @@ register("edit-asset", (id) => {
 });
 
 const entityLabels = {
+  relationships: "关系", timeline: "时间线事件",
   projects: "项目",
   characters: "角色",
   stories: "剧情",
@@ -1038,14 +1110,18 @@ for (const [action, kind] of [
       kind === "assets"
         ? state.assets.find((a) => a.id === id)
         : await projectAPI(base);
+    const impact = kind === 'assets' ? await projectAPI(base + '/impact') : null;
+    const affected = impact ? Object.entries({characters:'关联角色', stories:'关联剧情', covers:'使用该封面的角色', projects:'项目封面'})
+      .map(([key,label]) => '<p>' + label + ' · ' + ((impact[key] || []).map(r => esc(r.name) + (r.deleted_at ? '（回收站）' : '')).join('、') || '无') + '</p>').join('') +
+      '<p>恢复素材后会恢复原关联，封面需重新选择。</p>' : '';
     modal(
       "移至回收站",
-      `<p>将「${esc(item.title || item.name)}」移至项目回收站？可以稍后恢复。</p>`,
+      `<p>将「${esc(item.title || item.name)}」移至项目回收站？可以稍后恢复。</p>${affected}`,
       async () => {
         await projectAPI(
           base,
           "DELETE",
-          item.revision ? { revision: item.revision } : {},
+          item.revision ? { revision: item.revision } : { impact },
         );
         notify("已移至回收站");
         go(kind);
@@ -1091,17 +1167,25 @@ register("restore-item", async (key) => {
 });
 
 async function searchPage() {
-  const rows = state.query
-    ? await projectAPI(
-        "/search?q=" +
-          seg(state.query) +
-          "&limit=31&offset=" +
-          (state.page - 1) * 30,
-      )
-    : [];
-  const action = { characters: "char", stories: "story", assets: "asset" };
+  const args={q:state.query,limit:31,offset:(state.page-1)*30,scope:state.searchScope || state.project.id};
+  let rows=[],warning='';
+  if (state.query && state.searchMode==='semantic') {
+    const token=state.token;
+    try {
+      if (!state.semanticResults && !state.semanticRequested) throw Error('请点击筛选，确认语义检索范围。');
+      if (!state.semanticResults) {
+        state.semanticRequested=false;
+        $('#archive-view').innerHTML=heading('语义检索')+'<p role="status">正在分批比对公开原文…</p>';
+        const hits=await projectAPI('/semantic','POST',args);
+        if (state.token!==token) return '';
+        state.semanticResults=hits;
+      }
+      rows=state.semanticResults.slice(args.offset,args.offset+31);
+    } catch(error){warning=error.message;}
+  } else if (state.query) rows=await projectAPI('/search?'+new URLSearchParams(args));
   const hitNames = {
     ...historyFields,
+    semantic:"语义匹配", description:"描述",source:"来源",copyright:"版权备注",
     title: "素材标题",
     category: "素材类别",
   };
@@ -1111,14 +1195,17 @@ async function searchPage() {
       : "";
   return (
     heading("检索") +
-    searchBar("在角色、剧情与媒体中搜索") +
+    searchBar("在角色、剧情与媒体中搜索", select('searchScope','项目范围',{'':'本项目',all:'全部项目',...Object.fromEntries(state.projects.map(p=>[p.id,p.name]))},state.searchScope) +
+      select('searchMode','匹配方式',{'':'原文匹配',semantic:'AI 语义检索'},state.searchMode)) +
+    '<p class="muted">AI 语义检索按含义匹配所选项目的公开原文，需要调用文本模型。私密备注和回收站不参与。</p>'+
+    (warning?'<p class="form-error">'+esc(warning)+'</p>':'')+
     (state.query
       ? (rows.length
           ? `<div class="row-list">${rows
               .slice(0, 30)
               .map(
                 (r) =>
-                  `<article class="panel row"><div>${btn(r.name, action[r.type], r.id, "title-btn")}<p>${esc(r.snippet)}</p><small>命中${esc(hitNames[r.field] || r.field)}</small></div><span class="chip">${esc(entityLabels[r.type])}</span></article>`,
+                  `<article class="panel row"><div><a class="title-btn" href="#${seg(r.project_id)}/${seg(r.type)}/${seg(r.id)}/profile">${esc(r.name)}</a><p>${esc(r.snippet)}</p><small>${esc(r.project_name)} · ${r.score?'相关度 '+esc(r.score)+'/5 · ':''}</small><small>命中${esc(hitNames[r.field] || r.field)}</small></div><span class="chip">${esc(entityLabels[r.type])}</span></article>`,
               )
               .join("")}</div>`
           : empty("没有匹配结果", "试试其他关键词。")) + pager
@@ -1134,6 +1221,8 @@ async function projectForm(isNew) {
     isNew ? "新建项目" : "编辑项目",
     field("name", "项目名称", p.name, "text", 'required maxlength="120"') +
       field("type", "项目类型", p.type || "其他") +
+      (isNew?'':select('cover_asset_id','项目封面',{'':'跟随首张角色封面',...Object.fromEntries(state.assets.filter(a=>a.mime.startsWith('image/')).map(a=>[a.id,a.title]))},p.cover_asset_id)) +
+      field('daily_tokens','每日 Token 额度（0 为不限）',p.daily_tokens || 0,'number','min="0" required') +
       field("description", "项目简介", p.description, "textarea") +
       select("ai_mode", "角色与剧情的关系分析", modes, p.ai_mode || "offline") +
       '<p class="muted">选择 AI 接口分析后，本项目参与分析的角色资料、剧情原文和世界观将发送至配置的服务。' +
@@ -1143,7 +1232,7 @@ async function projectForm(isNew) {
       const saved = await api(
         "/projects" + (isNew ? "" : "/" + seg(p.id)),
         isNew ? "POST" : "PATCH",
-        formObject(f),
+        {...formObject(f),daily_tokens:Number(f.get('daily_tokens'))},
       );
       saveSelectedProject(saved.id);
       notify("项目已保存");
@@ -1222,8 +1311,8 @@ register("toggle-diff-ai", async (_id, button) => {
 });
 const optionTitles = { relation_type: '关系类型', role_kind: '角色定位', story_status: '剧情状态' };
 register('add-project-option', category => {
-  modal(`添加${optionTitles[category]}`, field('name', '名称', '', 'text', 'required maxlength="60"'), async form => {
-    await projectAPI('/options', 'POST', {category, name: form.get('name')});
+  modal(`添加${optionTitles[category]}`, field('name', '名称', '', 'text', 'required maxlength="60"')+(category==='relation_type'?select('direction','方向',{directed:'有向',symmetric:'对称'}):''), async form => {
+    await projectAPI('/options', 'POST', {category, name: form.get('name'),symmetric:form.get('direction')==='symmetric'});
     await refresh();
   }, '添加');
 });
@@ -1249,16 +1338,36 @@ async function backupPanel() {
       <dt>保存目录</dt><dd>${esc(config.directory)}</dd>
       <dt>自动上传</dt><dd>${esc(config.remote || '已关闭')}</dd>
       ${last ? `<dt>最近一次</dt><dd>${esc(last.at)} · ${esc(last.message)}${last.file ? `<span>${esc(last.file)}</span>` : ''}</dd>` : ''}
-    </dl><div class="actions">${btn('立即备份', 'backup-run')}${btn('备份设置', 'backup-config')}</div></section>`;
+    </dl><div class="actions">${btn('立即备份', 'backup-run')}${btn('备份设置', 'backup-config')}${btn('恢复到独立副本','restore-copy')}${config.current!==config.original ? btn('下次启动回到原库','reset-copy') : ''}</div>
+    <p>当前数据库 · ${esc(config.current)}<br>定时备份 · ${config.retain_count ? '保留最近 '+config.retain_count+' 份' : '全部保留'}</p></section>`;
 }
+register('reset-copy',async () => {
+  if (!confirm('下次启动改用原数据库？当前副本将保留。')) return;
+  await api('/backups/switch','POST',{copy:''});
+  notify('重新启动程序后将使用原数据库');
+});
+register('restore-copy', () => {
+  modal('恢复到独立副本','<p>选择整库 ZIP。先检查数据库、原件哈希和引用，不会覆盖当前库。仅使用自己信任的备份。</p>' +
+    field('backup','选择备份','','file','accept=".zip" required'),async f => {
+    const report = await api('/backups/restore','POST',f.get('backup'));
+    const message = '校验通过。' + report.projects + ' 个项目，' + report.files + ' 份原件，' + report.canvases + ' 个画布。\n副本位于 ' +
+      report.path + '\n下次启动切换到此副本？取消将继续使用当前库。副本的模型和备份设置需单独配置。';
+    if (confirm(message)) {
+      await api('/backups/switch','POST',{copy:report.copy});
+      notify('重新启动程序后将使用已校验的副本');
+    } else notify('已保留副本，当前数据库未改变');
+  },'创建并检查副本');
+});
 register('backup-config', async () => {
   const config = await api('/backups');
   modal('整库备份设置', field('directory', '本地或已挂载的备份目录（绝对路径）', config.directory, 'text', 'required') +
     `<label><input type="checkbox" name="enabled" ${config.enabled ? 'checked' : ''}> 启用每日备份</label>` +
+    field('retain_count','本库定时备份保留份数（0 为全部）',config.retain_count,'number','required min="0" max="10000"') +
+    '<small>仅清理当前目录中本库新生成的定时包，保护手动、旧版和远程备份。新包校验通过后才清理。</small>' +
     field('time', '执行时间（服务器本地时间）', config.time, 'time', 'required') +
     field('remote', '自动上传到 WebDAV / HTTPS PUT 目录（留空关闭）', config.remote, 'url') +
     '<p>保存后，手动和定时备份都会将整库副本上传到此地址。上传失败时保留本地文件。</p>', async form => {
-      await api('/backups', 'PATCH', {...formObject(form), enabled: form.has('enabled')});
+      await api('/backups', 'PATCH', {...formObject(form), retain_count:Number(form.get('retain_count')),enabled: form.has('enabled')});
       await refresh();
     });
 });
@@ -1390,9 +1499,11 @@ const views = {
   timeline: timelinePage,
   stories: storyPage,
   worldview: worldviewPage,
+  library: libraryPage,
   assets: mediaPage,
   relations: relationPage,
   suggestions: suggestionReview,
+  reviews: reviewsPage,
   agent: agentPage,
   search: searchPage,
   trash: trashPage,
@@ -1401,6 +1512,9 @@ const views = {
 register("edit-relation", relationEditor);
 register("reanalyze", reanalyze);
 bindAgent();
+bindReviews();
+bindChapters();
+bindOrganizer();
 bindSkill();
 bindRelationActions();
 bindIllustrations();

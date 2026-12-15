@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, build_opener
 
-from archive_app.ai import ai_config, worldview
+from archive_app.ai import ai_config, worldview, usage
 from archive_app.ai.text import NoRedirect
 from archive_app.domain import core
 from archive_app.storage import media
@@ -69,11 +69,13 @@ def render(prompt, refs, options=None, expected_model=None):
     headers['Content-Type'] = content_type
     request = Request(base + endpoint, data=body or json.dumps(payload).encode(), headers=headers)
     try:
+        ticket=usage.reserve(model,{'prompt':prompt})
         with build_opener(NoRedirect()).open(request, timeout=240) as response:
             raw = response.read(30 * media.MIB + 1)
         if len(raw) > 30 * media.MIB:
             raise Error(502, '生图响应过大')
         result = json.loads(raw)
+        usage.finish(ticket,result)
         if fmt == 'gemini':
             parts = result['candidates'][0]['content']['parts']
             encoded = next(p['inlineData']['data'] for p in parts if 'inlineData' in p)

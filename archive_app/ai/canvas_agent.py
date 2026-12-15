@@ -1,6 +1,6 @@
 """Forward built-in canvas Agent requests to the configured text model."""
 import json
-from archive_app.ai import ai_config, text, worldview
+from archive_app.ai import ai_config, text, worldview, usage
 from archive_app.common import Error
 
 
@@ -35,6 +35,12 @@ def dispatch(handler, method, memory=None):
                 messages.append({'role': 'user', 'content': background})
         else:
             raise Error(400, '画布消息格式无效')
+    ticket=usage.reserve(settings['model'],body)
+    if ticket and ticket[3] is not None:
+        field='max_output_tokens' if settings['format']!='chat' else 'max_tokens' if 'max_tokens' in body else 'max_completion_tokens'
+        requested=body.get(field)
+        body[field]=min(requested,ticket[3]) if type(requested) is int else ticket[3]
+    measured=bytearray()
     with text.open_text(connection, body, timeout=120) as upstream:
         handler.send_response(upstream.status)
         handler.send_header('Content-Type', upstream.headers.get('Content-Type', 'application/json'))
@@ -47,5 +53,19 @@ def dispatch(handler, method, memory=None):
                 break
             if not chunk:
                 break
+            if len(measured)<4*1024*1024: measured.extend(chunk)
             handler.wfile.write(chunk)
             handler.wfile.flush()
+    decoded=measured.decode('utf-8','replace')
+    try:
+        info=json.loads(decoded)
+    except ValueError:
+        info={}
+        for line in reversed(decoded.splitlines()):
+            if not line.startswith('data:') or '"usage"' not in line: continue
+            try: data=json.loads(line[5:])
+            except ValueError: continue
+            if isinstance(data,dict) and data.get('response',data).get('usage'):
+                info=data.get('response',data)
+                break
+    usage.finish(ticket,info if isinstance(info,dict) else {},decoded)

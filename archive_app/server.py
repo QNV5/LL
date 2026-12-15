@@ -22,10 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit, quote
 
-from archive_app.domain import core
+from archive_app.domain import core, conversations, organizer
 from archive_app.domain import timeline
-from archive_app.storage import backups
-from archive_app.ai import illustration
+from archive_app.storage import backups, book, previews
+from archive_app.ai import illustration, editorial, usage, semantic
 from archive_app.ai import agent, ai_config, canvas_agent, knowledge, mcp_client, model_discovery, project_skill, skill_import
 from archive_app.storage import canvas_storage, exchange, group_exchange
 from archive_app.storage import media
@@ -79,11 +79,16 @@ def initialize(path):
     with closing(connect(path)) as db, db:
         db.execute('PRAGMA journal_mode=WAL')
         core.init(db)
+        conversations.init(db)
+        organizer.init(db)
+        usage.init(db)
+        editorial.init(db)
         project_skill.init(db)
         skill_import.init(db)
         mcp_client.init(db)
         timeline.init(db)
         media.init(db)
+        previews.init(db)
         relations.init(db)
         work_groups.init(db)
         group_relations.init(db)
@@ -214,6 +219,12 @@ class Handler(BaseHTTPRequestHandler):
             with closing(connect(self.server.db_path)) as db:
                 url = mcp_client.get(db, parts[1], parts[3])
             return self.payload(200, mcp_client.run(url, parts[4], body))
+        if len(parts)==3 and parts[0]=='canvas-owner' and parts[1] in ('project','group') and method=='GET':
+            table='projects' if parts[1]=='project' else 'work_groups'
+            with closing(connect(self.server.db_path)) as db:
+                row=db.execute(f'SELECT id,name,archived FROM {table} WHERE id=? AND deleted_at IS NULL',(parts[2],)).fetchone()
+                if not row: raise Error(404,'画布归属不可用')
+                return self.payload(200,dict(row))
         if parts[0] == 'canvas-storage':
             with closing(connect(self.server.db_path)) as db, db:
                 return canvas_storage.dispatch(self, db, method, parts, query)
@@ -236,7 +247,8 @@ class Handler(BaseHTTPRequestHandler):
             with closing(connect(path)) as db:
                 db.execute('BEGIN')
                 prepared = agent.prepare(db, project, body)
-            with ai_config.for_database(path):
+            mode=body.get('mode','ask')
+            with usage.scope(path,project,mode), ai_config.for_database(path):
                 return self.payload(200, agent.answer(*prepared, before_call=self.check_chat_connection))
         if len(parts) == 4 and parts[0] == 'projects' and parts[2:] == ['worldview', 'extract']:
             if method != 'POST':
@@ -257,8 +269,9 @@ class Handler(BaseHTTPRequestHandler):
                     db.execute('BEGIN')
                     owner, key = query.get('owner'), query.get('ownerId')
                     if owner == 'project':
-                        memory = core.get_project(db, key)['worldview']
+                        memory = core.get_project(db, key,write=method!='GET')['worldview']
                     elif owner == 'group':
+                        work_groups.get_group(db,key,write=method!='GET')
                         memory = worldview.for_projects(db, work_groups.members(db, key))
                     else:
                         raise Error(400, '画布归属无效')
@@ -285,9 +298,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise Error(415, '需要 JSON 请求')
             body = json.loads(self.rfile.read(self.length(4096)))
             return self.payload(200, self.server.theme.update(body))
+        if parts==['backups','restore'] and method=='POST':
+            return self.payload(200, backups.restore_copy(self.server.db_path,self.rfile,self.length(16*1024**3)))
+        if parts==['backups','switch'] and method=='POST':
+            choice=json.loads(self.rfile.read(self.length(4096)))
+            return self.payload(200,backups.select_copy(getattr(self.server,'original_db',self.server.db_path),choice.get('copy')))
         if parts in (['backups'], ['backups', 'run']):
             if parts == ['backups'] and method == 'GET':
-                return self.payload(200, backups.settings(self.server.db_path))
+                return self.payload(200, {**backups.settings(self.server.db_path),'current':str(self.server.db_path),
+                    'original':str(getattr(self.server,'original_db',self.server.db_path))})
             if self.headers.get_content_type() != 'application/json':
                 raise Error(415, '需要 JSON 请求')
             body = json.loads(self.rfile.read(self.length(16384)))
@@ -296,6 +315,23 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ['backups', 'run'] and method == 'POST':
                 return self.payload(200, backups.run(self.server.db_path))
             raise Error(405, '不支持此操作')
+        if len(parts)==3 and parts[0]=='projects' and parts[2]=='semantic' and method=='POST':
+            body=json.loads(self.rfile.read(self.length(65536)))
+            if not isinstance(body,dict): raise Error(400,'请求格式错误')
+            with closing(connect(self.server.db_path)) as db, ai_config.for_database(self.server.db_path):
+                return self.payload(200,semantic.search(db,parts[1],body,self.check_chat_connection))
+        if len(parts)==5 and parts[0]=='projects' and parts[2]=='stories' and parts[4]=='review' and method=='POST':
+            self.rfile.read(self.length(4096))
+            p,sid=parts[1],parts[3]
+            with closing(connect(self.server.db_path)) as db:
+                db.execute('BEGIN')
+                source=editorial.prepare(db,p,sid)
+            with ai_config.for_database(self.server.db_path):
+                findings=editorial.scan(source)
+            with closing(connect(self.server.db_path)) as db, db:
+                db.execute('BEGIN IMMEDIATE')
+                result=editorial.store(db,p,sid,source,findings)
+            return self.payload(200,result)
         if len(parts)==4 and parts[0]=='projects' and parts[2:]==['timeline','analyze'] and method=='POST':
             if self.headers.get_content_type()!='application/json': raise Error(415,'需要 JSON 请求')
             body=json.loads(self.rfile.read(self.length(8192)))
@@ -424,6 +460,15 @@ class Handler(BaseHTTPRequestHandler):
             with ai_config.for_database(self.server.db_path):
                 return self.payload(200,story_diff_summary.summarize(changes, memory=memory))
         with closing(connect(self.server.db_path)) as db, db:
+            if len(parts)==3 and parts[0]=='projects' and parts[2]=='book' and method=='GET':
+                name,mime,raw=book.export(db,parts[1],query)
+                self.send_response(200)
+                self.send_header('Content-Type',mime)
+                self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(name,safe=''))
+                self.send_header('Content-Length',str(len(raw)))
+                self.end_headers()
+                if self.command!='HEAD': self.wfile.write(raw)
+                return
             if len(parts)==3 and parts[0] in ('projects', 'groups') and parts[2]=='export' and method=='GET':
                 is_group = parts[0]=='groups'
                 export = group_exchange.export_group if is_group else exchange.export_project
@@ -436,6 +481,12 @@ class Handler(BaseHTTPRequestHandler):
             if parts in (['groups','import','preview'], ['groups','import','commit']) and method=='POST':
                 result=group_exchange.receive(db,self.rfile,self.length(exchange.MAX_PACKAGE),parts[-1]=='commit')
                 db.commit(); return self.payload(200,result)
+            if len(parts)==5 and parts[0]=='projects' and parts[2]=='assets':
+                if parts[4]=='preview' and method=='POST':
+                    self.rfile.read(self.length(4096))
+                    return self.payload(200,previews.process(lambda:connect(self.server.db_path),parts[1],parts[3]))
+                if parts[4] in ('poster','compatible') and method=='GET':
+                    return previews.serve(self,db,parts[1],parts[3],parts[4])
             if len(parts)==5 and parts[0]=='projects' and parts[2]=='assets' and parts[4]=='content' and method=='GET':
                 return media.serve_content(self,db,parts[1],parts[3])
             if len(parts)==3 and parts[0]=='projects' and parts[2]=='assets' and method=='POST':
@@ -443,19 +494,31 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 if method=='GET': body=query
                 else:
-                    length=self.length(4*media.MIB)
+                    length=self.length((32 if parts[2:3]==["conversations"] else 4)*media.MIB)
                     if length and self.headers.get_content_type()!='application/json': raise Error(415,'需要 JSON 请求')
                     body=json.loads(self.rfile.read(length)) if length else {}
                     if not isinstance(body,dict): raise Error(400,'请求必须是 JSON 对象')
                     db.execute('BEGIN IMMEDIATE')
-                for module in (timeline,group_relations,work_groups,media,relations,project_skill,skill_import,mcp_client,core):
+                for module in (usage,organizer,editorial,conversations,timeline,group_relations,work_groups,media,relations,project_skill,skill_import,mcp_client,core):
                     result=module.handle(db,method,parts,body)
                     if result is not NotImplemented: break
                 else: raise Error(404,'接口不存在')
         self.payload(200,result)
 
     def handle_request(self):
-        try: self.dispatch()
+        try:
+            url=urlsplit(self.path)
+            parts=[unquote(s) for s in url.path.strip('/').split('/')]
+            p=feature=None
+            if parts[:2]==['api','projects'] and len(parts)>=4:
+                p=parts[2]
+                feature=parts[-1]
+            elif len(parts)==2 and parts[1] in ('canvas-agent','canvas-image'):
+                query=dict(parse_qsl(url.query))
+                if query.get('owner')=='project': p=query.get('ownerId')
+                feature=parts[1]
+            with usage.scope(self.server.db_path,p,feature):
+                self.dispatch()
         except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError): pass
         except Error as exc: self.payload(exc.status,{'error':str(exc),'message':str(exc)})
         except (UnicodeError,ValueError) as exc: self.payload(400,{'error':'请求格式不正确','message':'请求格式不正确'})
@@ -484,6 +547,7 @@ def main():
     parser.add_argument('--backup',type=Path,help='将数据库和媒体一致备份到一个新的 SQLite 文件后退出')
     args=parser.parse_args()
     if args.backup:
+        args.db=backups.selected_path(args.db)
         if not args.db.is_file(): parser.error('找不到现有数据库')
         with args.backup.open('xb'): pass
         try:
@@ -503,8 +567,11 @@ def main():
         except KeyboardInterrupt:
             return 0
     version = backend_version()
+    original_db=args.db
+    args.db=backups.selected_path(original_db)
     initialize(args.db)
     with ArchiveServer(('127.0.0.1',args.port),Handler) as app:
+        app.original_db=original_db
         app.db_path=args.db
         stop=app.update_stop=threading.Event()
         app.ui_version = frontend_versions()

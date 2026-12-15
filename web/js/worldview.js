@@ -1,8 +1,9 @@
-import { api, editAllowed, heading, notify, pathFor, state } from './app.js';
+import {readDraft, storeDraft, diffMarkup} from './drafts.js';
+import { api, editAllowed, heading, notify, pathFor, state, esc, modal, select } from './app.js';
 import { renderMarkdown } from './markdown.js';
 
 const limit = 12000;
-const drafts = new Map();
+const historyButton = '<button id="worldview-history">版本历史</button>';
 
 export function leaveWorldview() {
   document.getElementById('worldview-dialog')?.close();
@@ -10,10 +11,12 @@ export function leaveWorldview() {
 
 export function worldviewPage() {
   if (!editAllowed()) {
-    return heading('世界观') + `<article class="panel chat-markdown rich-reading">${renderMarkdown(state.project.worldview || '尚未设置世界观。')}</article>`;
+    return heading('世界观',historyButton) + `<article class="panel chat-markdown rich-reading">${renderMarkdown(state.project.worldview || '尚未设置世界观。')}</article>`;
   }
-  return heading('世界观', '<button class="primary" id="worldview-extract">提取世界观</button>') + `
+  return heading('世界观', historyButton + '<button class="primary" id="worldview-extract">提取世界观</button>') + `
     <section class="panel worldview-editor">
+      <div class="actions"><label>设定分类 <select id="worldview-category"></select></label>
+        <button id="worldview-section">编辑分类</button><button id="worldview-new">新建分类</button></div>
       <ll-rich-editor id="worldview-text"><textarea aria-label="作品世界观" placeholder="写下作品设定，或点击「提取世界观」从全部文章中整理。"></textarea></ll-rich-editor>
       <div class="bar"><small id="worldview-count"></small><span role="status" id="worldview-status"></span></div>
       <div class="actions"><button class="primary" id="worldview-save">保存世界观</button><button id="worldview-reset">恢复已保存内容</button></div>
@@ -39,25 +42,69 @@ export function worldviewPage() {
 export function wireWorldview() {
   const project = state.project;
   const get = key => document.getElementById('worldview-' + key);
+  const key = 'll-worldview:' + project.id;
+  get('history').onclick = async () => {
+    const rows = await api(pathFor('/worldview/revisions'));
+    if (state.project !== project || !rows.length) return;
+    const labels = Object.fromEntries(rows.map(r => [r.revision, '版本 ' + r.revision + ' · ' + r.created_at]));
+    modal('世界观版本历史', select('version','查看版本',labels,rows[1]?.revision || rows[0].revision) +
+      '<section class="panel story-diff" id="world-compare"></section>', editAllowed() ? async f => {
+      if (!confirm('还原选中版本并生成新修订？当前未提交的草稿会被替换。')) throw Error('已取消还原');
+      const result = await api(path + '/worldview/revisions/' + f.get('version') + '/restore','POST',{previous_worldview:project.worldview});
+      project.worldview = editor.value = original = result.worldview;
+      update();
+    } : null,'还原此版');
+    const input = document.querySelector('[name=version]');
+    input.onchange = () => {
+      const old = rows.find(r => r.revision === Number(input.value));
+      document.querySelector('#world-compare').innerHTML = '<h3>历史原文</h3><div class="prose">' + esc(old.content) +
+        '</div><h3>与当前已保存内容对比</h3><div class="prose">' + diffMarkup(old.content,project.worldview) + '</div>';
+    };
+    input.onchange();
+  };
   if (!editAllowed()) return;
   const editor = get('text');
   const path = pathFor();
   const save = get('save'), reset = get('reset'), status = get('status'), extract = get('extract');
-  const draft = drafts.get(project.id);
+  const draft = readDraft(key);
   let original = draft?.original ?? project.worldview;
   editor.value = draft?.value ?? original;
 
   function update() {
     const count = Array.from(editor.value).length;
     const dirty = editor.value !== original;
-    if (dirty) drafts.set(project.id, { original, value: editor.value });
-    else drafts.delete(project.id);
+    storeDraft(key, dirty ? { original, value: editor.value } : null);
+    const category = get('category');
+    const names = [...new Set(['国家','势力','种族','规则', ...sections().map(s=>s.name)])];
+    const selected = category.value;
+    category.replaceChildren(...names.map(name=>new Option(name,name,false,name===selected)));
     get('count').textContent = `${count.toLocaleString()} / ${limit.toLocaleString()} 字`;
     status.textContent = count > limit ? '内容过长，请精简后再保存' :
       original !== project.worldview ? '已保存的版本有更新，请核对后再编辑' : dirty ? '未保存' : original ? '已保存' : '尚未设置';
     save.disabled = !dirty || count > limit || original !== project.worldview;
     reset.disabled = !dirty && original === project.worldview;
   }
+  function sections() {
+    const headings = [...editor.value.matchAll(/^##[ \t]+(.+)$/gm)];
+    return headings.map((h,i) => ({name:h[1].trim(), start:h.index, end:headings[i+1]?.index ?? editor.value.length}));
+  }
+  function sectionForm(name) {
+    const matches = sections().filter(s => s.name === name);
+    if (matches.length > 1) return notify('同名二级标题有多个，请先在正文中区分名称。');
+    const current = matches[0], text = editor.value;
+    modal('编辑世界观分类', '<label class="field">名称<input name="title" maxlength="80" required value="' + esc(name) + '"></label>' +
+      '<label class="field">设定内容<textarea name="body" rows="12">' + esc(current ? text.slice(current.start,current.end).split('\n').slice(1).join('\n').trim() : '') +
+      '</textarea></label><p>每个分类对应一个二级标题，清空内容可移除该分类。应用后请保存世界观。</p>', f => {
+      const title=f.get('title').trim(), body=f.get('body').trim();
+      if (!title || sections().some(s=>s.name===title && s.start!==current?.start)) throw Error('请使用唯一的分类名称');
+      const block = body ? '## ' + title + '\n' + body + '\n\n' : '';
+      editor.value = current ? text.slice(0,current.start) + block + text.slice(current.end) : (text.trimEnd() + '\n\n' + block).trim();
+      update();
+      get('category').value=title;
+    }, '应用到草稿');
+  }
+  get('new').onclick = () => sectionForm('');
+  get('section').onclick = () => sectionForm(get('category').value);
   update();
   editor.source.oninput = update;
   reset.onclick = () => {
@@ -71,7 +118,7 @@ export function wireWorldview() {
     status.textContent = '保存中…';
     try {
       const result = await api(path, 'PATCH', { worldview: editor.value, previous_worldview: original });
-      drafts.delete(project.id);
+      storeDraft(key,null);
       if (!editor.isConnected) return;
       project.worldview = original = editor.value = result.worldview;
       update();

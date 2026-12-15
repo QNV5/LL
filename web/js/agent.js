@@ -1,6 +1,6 @@
 import { renderMarkdown } from './markdown.js';
 import { bindAddons, manageMcp } from './chat-addons.js';
-import { api, displayName, editStory, options, btn, esc, go, heading, modal, notify, pathFor, register, seg, state } from './app.js';
+import { api, displayName, editStory, options, btn, esc, go, heading, modal, notify, pathFor, refresh, register, seg, state, field } from './app.js';
 
 const sessions = new Map();
 const names = { characters: '角色', stories: '剧情', relationships: '关系', timeline: '时间线' };
@@ -15,13 +15,13 @@ function nextFloor(turn) {
   return turn.firstFloor + (turn.automatic ? 0 : 1) + replies;
 }
 
-function session(project, mode) {
+function session(project, mode, record) {
   if (mode !== 'ask') project += ':' + mode;
   if (!sessions.has(project)) {
     const key = `archive-agent:${project}`;
     let turns = [], summaries = new Map(), palette;
     try {
-      const saved = JSON.parse(sessionStorage.getItem(key));
+      const saved = record?.transcript ?? JSON.parse(sessionStorage.getItem(key));
       if (Array.isArray(saved)) turns = saved; // Original, pre-compression session format.
       else if (Array.isArray(saved?.turns)) {
         summaries = new Map(saved.summaries);
@@ -39,14 +39,30 @@ function session(project, mode) {
         floor = nextFloor(turn);
       }
     }
-    sessions.set(project, { key, turns, summaries, palette, skills: [], draft: '', pending: null, error: '', setup: { ...turns.at(-1)?.setup } });
+    sessions.set(project, { key, record, mode, turns, summaries, palette, skills: [], draft: '', pending: null, error: '', setup: { ...turns.at(-1)?.setup } });
   }
   return sessions.get(project);
 }
 
 function save(chat) {
-  // Keep the last 30 originals for display, plus any older turns still needed by the model.
-  chat.turns = chat.turns.filter((t, index) => !t.covered || index >= chat.turns.length - 30);
+  const transcript = { turns: chat.turns, summaries: [...chat.summaries], palette: chat.palette };
+  if (chat.record) {
+    const path = chat.path + '/' + chat.record.id;
+    const snapshot = structuredClone(transcript);
+    const recovery = 'll-chat-recovery:'+chat.record.id;
+    const cached = JSON.stringify(snapshot);
+    try { localStorage.setItem(recovery,cached); } catch { /* The database write still runs. */ }
+    chat.writing = (chat.writing || Promise.resolve()).then(async () => {
+      chat.record = await api(path, 'PATCH', {transcript:snapshot,revision:chat.record.revision});
+      chat.unsaved=false;
+      try { if (localStorage.getItem(recovery)===cached) localStorage.removeItem(recovery); } catch {}
+    }).catch(error => {
+      chat.unsaved = true;
+
+      notify('对话保存失败，请保留页面并核对。' + error.message);
+    });
+    return;
+  }
   try {
     if (chat.turns.length) sessionStorage.setItem(chat.key, JSON.stringify({ turns: chat.turns, summaries: [...chat.summaries], palette: chat.palette }));
     else sessionStorage.removeItem(chat.key);
@@ -116,7 +132,38 @@ export async function agentPage() {
   const project = state.project;
   const kind = state.tab;
   const mode = Object.hasOwn(modes, kind) ? kind : 'ask';
+  const path = pathFor('/conversations');
+  const sessionKey = project.id + (mode === 'ask' ? '' : ':' + mode);
+  const current = sessions.get(sessionKey);
+  await current?.writing;
+  const records = await api(path + '?mode=' + mode);
+  if (project !== state.project) return '';
+  let record = records.find(r=>r.id === current?.record?.id) || records[0];
+  if (!record && !project.archived) {
+    const legacy = session(project.id,mode);
+    record = await api(path, 'POST', {mode,name:'默认会话',transcript:{turns:legacy.turns,summaries:[...legacy.summaries],palette:legacy.palette}});
+    records.push(record);
+    try { sessionStorage.removeItem(legacy.key); } catch {}
+  }
+  if (record && !project.archived && !current?.writing) {
+    const recovery='ll-chat-recovery:'+record.id;
+    let local;
+    try { local=JSON.parse(localStorage.getItem(recovery)); } catch {}
+    if (local && confirm('检测到未同步的本地对话。另存为独立会话并打开？')) {
+      record=await api(path,'POST',{mode,name:'恢复的会话',transcript:local});
+      records.unshift(record);
+      try { localStorage.removeItem(recovery); } catch {}
+    }
+  }
+  if (record && !current?.unsaved && (current?.record?.id !== record.id || current?.record?.revision !== record.revision)) {
+    const loaded = record.transcript ? record : await api(path + '/' + record.id);
+    if (project !== state.project) return '';
+    sessions.delete(sessionKey);
+    const restored = session(project.id,mode,loaded);
+    if (current && !current.record) Object.assign(restored.setup,current.setup);
+  }
   const chat = session(project.id, mode);
+  Object.assign(chat,{path,records,sessionKey});
   const focused = state.id && ['characters', 'stories'].includes(kind);
   const query = focused ? `?kind=${kind}&id=${seg(state.id)}` : '';
   const data = await api(pathFor('/agent' + query));
@@ -125,7 +172,10 @@ export async function agentPage() {
   chat.data = data;
   const missing = focused && !focus;
   const tabs = Object.entries(modes).map(([id, title]) => btn(title, 'agent-mode', id, mode === id ? 'selected' : '')).join('');
-  return heading('对话', btn('对外提供 MCP', 'agent-mcp') + '<button id="clear-agent" type="button">清空对话</button>') + `
+  const controls = '<select id="chat-select" aria-label="重开会话">' + options(Object.fromEntries(records.map(r=>[r.id,r.name])),chat.record?.id) + '</select>' +
+    (project.archived ? '' : '<button id="chat-new">新建会话</button><button id="chat-rename">重命名</button><button id="chat-delete">删除会话</button>' +
+    (mode === 'simulate' ? '<button id="chat-story">转为剧情</button>' : ''));
+  return heading('对话', controls + btn('对外提供 MCP', 'agent-mcp') + '<button id="clear-agent" type="button">清空对话</button>') + `
     <form class="panel agent-panel" data-mode="${mode}" data-ready="${configured && !missing}">
       <div class="agent-bar"><div class="tabs" aria-label="对话方式">${tabs}</div>
         ${configured ? `<small>${esc(model)}</small>` : btn('配置文本接口', 'ai-settings', '', 'primary')}</div>
@@ -298,6 +348,56 @@ export function wireAgent() {
   const projectId = state.project.id;
   const mode = form.dataset.mode;
   const chat = session(projectId, mode);
+  const switchTo = async id => {
+    finish();
+    await chat.writing;
+    if (chat.unsaved) throw Error('有尚未保存的对话，请先核对。');
+    const next = await api(chat.path + '/' + id);
+    if (state.project?.id !== projectId) return;
+    sessions.delete(chat.sessionKey);
+    session(projectId,mode,next);
+    await refresh();
+  };
+  document.querySelector('#chat-select').onchange = e => switchTo(e.target.value).catch(err=>notify(err.message));
+  if (!state.project.archived) {
+    for (const action of ['new','rename']) document.querySelector('#chat-' + action).onclick = () => {
+      finish();
+      const create = action === 'new';
+      modal(create ? '新建会话' : '重命名会话',field('title','会话名称',create ? '' : chat.record.name,'text','required maxlength="120"'), async f => {
+        await chat.writing;
+        const name = f.get('title');
+        const saved = create ? await api(chat.path,'POST',{mode,name}) :
+          await api(chat.path + '/' + chat.record.id,'PATCH',{name,revision:chat.record.revision});
+        await switchTo(saved.id);
+      });
+    };
+    document.querySelector('#chat-delete').onclick = () => {
+      finish();
+      modal('删除会话','<p>永久删除「' + esc(chat.record.name) + '」的全部对话记录？</p>',async () => {
+        await chat.writing;
+        await api(chat.path + '/' + chat.record.id,'DELETE',{revision:chat.record.revision});
+        sessions.delete(chat.sessionKey);
+        await refresh();
+      },'删除');
+    };
+    if (mode === 'simulate') document.querySelector('#chat-story').onclick = () => {
+      finish();
+      const lines = chat.turns.flatMap(t => {
+        let floor=t.firstFloor;
+        return [...(t.automatic ? [] : [{name:t.author || '我',content:t.question,character_id:t.setup?.voice==='player' ? t.setup.player_id : undefined}]),
+          ...(t.turns || [])].map(line=>({...line,floor:floor++}));
+      });
+      if (!lines.length) return notify('尚无可转换的模拟记录。');
+      modal('选择模拟楼层',field('start','起始楼层',lines[0].floor,'number','required min="1"') +
+        field('end','结束楼层',lines.at(-1).floor,'number','required min="1"'), async f=>{
+        const items=lines.filter(l=>l.floor>=Number(f.get('start')) && l.floor<=Number(f.get('end')));
+        if (!items.length) throw Error('所选范围没有记录。');
+        const cast=[...new Set(items.map(l=>l.character_id).filter(id=>chat.data.characters.some(c=>c.id===id)))];
+        setTimeout(()=>editStory('',{cast,characters:chat.data.characters,order:(chat.data.stories.at(-1)?.sort_order || 0)+1,
+          content:items.map(l=>(l.character_id===null ? '旁白' : l.name) + '：' + l.content).join('\n\n')}).catch(err=>notify(err.message)),0);
+      },'预览并编辑');
+    };
+  }
   const endpoint = pathFor('/agent');
   const skillsEndpoint = pathFor('/skills');
   const focus = form.querySelector('.agent-focus') ? { kind: state.tab, id: state.id } : null;
@@ -317,7 +417,7 @@ export function wireAgent() {
 
   let displayed = [];
   function drawLog() {
-    const start = Math.max(0, chat.turns.length - 30);
+    const start = 0;
     const recent = chat.turns.slice(start);
     const follow = !sim || !log.children.length || log.scrollHeight - log.clientHeight - log.scrollTop < 60;
     // During autoplay keep existing articles in place so reading, focus and expanded sources survive.
@@ -331,7 +431,7 @@ export function wireAgent() {
     for (let i = displayed.length; i < recent.length; i++) {
       log.insertAdjacentHTML('beforeend', turnView(recent[i], start + i, mode, chat.palette));
     }
-    if (sim) displayed = recent;
+    if (sim) displayed = [...recent];
     if (chat.pending) log.insertAdjacentHTML('beforeend', turnView(chat.pending, -1, mode, chat.palette));
     if (!log.children.length) log.innerHTML = welcome(mode, focus);
     if (follow) log.scrollTop = log.scrollHeight;
@@ -346,9 +446,9 @@ export function wireAgent() {
       { ask: '向当前项目提问，Ctrl / ⌘ + Enter 发送', simulate: setup.voice === 'player' ? '写下你的台词和动作…' : '补充情景、角色动作或导演指令…',
         write: '描述写作要求、视角和篇幅，或直接生成草稿…' }[mode];
     if (run?.direction) input.placeholder = '也可以在这里填写自己的方向…';
-    clear.disabled = !!run || !chat.turns.length;
+    clear.disabled = state.project.archived || !!run || !chat.turns.length;
     stop.hidden = !run || mode === 'ask';
-    send.disabled = form.dataset.ready !== 'true' || (sim && !setup.character_ids.length) ||
+    send.disabled = state.project.archived || form.dataset.ready !== 'true' || (sim && !setup.character_ids.length) ||
       (!!run && (sim ? !!run.queued : !run.direction && !run.retry));
     send.textContent = sim ? (run ? '插话' : '开始模拟') : run?.direction ? '按输入继续' : run?.retry || (
       run ? '生成中…' : writing ? '生成草稿' : '发送');
@@ -428,7 +528,7 @@ export function wireAgent() {
     } catch (error) { notify(error.message); }
   };
   clear.onclick = () => {
-    if (!confirm('清空当前标签页中本项目的本模式对话？')) return;
+    if (!confirm('清空当前会话的全部记录？')) return;
     chat.turns = [];
     if (sim) chat.palette = [];
     chat.summaries.clear();
