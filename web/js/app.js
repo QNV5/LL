@@ -110,6 +110,7 @@ const descriptions = {
   plot: "涉及剧情摘要",
   notes: "私密备注",
 };
+const richCharacterFields = new Set(["abilities", "background", "arc"]);
 const actions = new Map();
 export function register(name, fn) {
   actions.set(name, fn);
@@ -598,9 +599,9 @@ async function editCharacter(id) {
       select("cover_asset_id", "角色封面", {"": "使用名字封面", ...Object.fromEntries(state.assets.filter(a => a.mime.startsWith("image/")).map(a => [a.id, a.title || a.name]))}, c.cover_asset_id || "") +
       '<p class="muted">可选择当前项目媒体库中的任意图片。不选择图片时显示角色名字，卡片尺寸保持不变。</p>' +
       field("wardrobe", "衣服库（每行一套，可写名称、颜色和款式，每套最多 120 字）", (c.wardrobe || []).join("\n"), "textarea") +
-      Object.entries(descriptions)
-        .map(([k, v]) => field(k, v, c[k], "richtext"))
-        .join(""),
+      `<div class="character-writing">${Object.entries(descriptions)
+        .map(([key, title]) => field(key, title, c[key], richCharacterFields.has(key) ? "richtext" : "textarea"))
+        .join("")}</div>`,
     async (f) => {
       const data = formObject(f);
       data.wardrobe = data.wardrobe.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
@@ -693,11 +694,11 @@ export async function editStory(id, draft = null) {
         "number",
         'required step="1"',
       ) +
-      field("summary", "摘要", s.summary, "richtext") +
+      field("summary", "摘要", s.summary, "textarea", 'rows="3"') +
       field("content", "正文", s.content, "richtext") +
       `<div><button type="button" id="generate-summary">用 AI 总结剧情</button>
         <small>将当前正文和已保存的世界观发送至已配置的 AI 接口。</small>
-        <div class="chat-markdown" id="summary-preview" aria-live="polite"></div>
+        <div class="prose" id="summary-preview" aria-live="polite"></div>
         <button type="button" id="apply-summary" hidden>采用此摘要</button></div>` +
       "<h3>涉及角色</h3>" +
       checkboxes("character_ids", draft?.characters || state.chars, s.character_ids),
@@ -720,8 +721,8 @@ export async function editStory(id, draft = null) {
   );
   const generate = $("#generate-summary"), apply = $("#apply-summary"), preview = $("#summary-preview");
   const {content, summary} = generate.form.elements;
-  const contentEditor = content.closest('ll-rich-editor'), summaryEditor = summary.closest('ll-rich-editor');
-  let generation = 0, generated = '';
+  const contentEditor = content.closest('ll-rich-editor');
+  let generation = 0;
   content.addEventListener("input", () => {
     generation++;
     generate.disabled = false;
@@ -741,8 +742,7 @@ export async function editStory(id, draft = null) {
     try {
       const data = await projectAPI("/stories/summary", "POST", {content: content.value});
       if (current !== generation) return;
-      generated = data.summary;
-      preview.innerHTML = renderMarkdown(generated);
+      preview.textContent = data.summary;
       apply.hidden = false;
     } catch (err) {
       if (current === generation) preview.textContent = err.message;
@@ -751,10 +751,10 @@ export async function editStory(id, draft = null) {
     }
   };
   apply.onclick = () => {
-    summaryEditor.value = generated;
+    summary.value = preview.textContent;
     preview.textContent = "已填入摘要，可编辑后保存。";
     apply.hidden = true;
-    summaryEditor.focus();
+    summary.focus();
   };
 }
 register("edit-story", id => editStory(id));

@@ -1088,6 +1088,11 @@ relationship-canvas details .actions { margin-top: 8px; }
 .skill-panel #skill-scope { margin-top: 6px; }
 .skill-editor { overflow-wrap: anywhere; }
 .skill-editor textarea { width: 100%; background: var(--panel); font-weight: 400; line-height: 1.6; }
+.character-writing { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); column-gap: 16px; }
+.character-writing > .rich-field { grid-column: 1 / -1; }
+.character-writing .field { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.character-writing .field > textarea, label.field > textarea[name="summary"] { width: 100%; font-size: 15px; font-weight: 400; line-height: 1.6; }
+#summary-preview:not(:empty) { margin: 10px 0; }
 .rich-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 16px; }
 .rich-field > span { font-size: 13px; font-weight: 600; }
 ll-rich-editor { display: block; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
