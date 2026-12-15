@@ -33,6 +33,7 @@ def listing(db, project):
     for row in db.execute('''SELECT e.*, s.id AS visible_story FROM timeline_events e LEFT JOIN stories s
             ON e.story_id=s.id AND s.deleted_at IS NULL WHERE e.project_id=? AND e.deleted_at IS NULL ORDER BY e.sort_order,e.rowid''',(project,)):
         event = dict(row)
+        event['hidden_story'] = bool(event['story_id'] and not event['visible_story'])
         event['story_id'] = event.pop('visible_story')
         event['character_ids'] = []
         rows[event['id']] = event
@@ -41,6 +42,20 @@ def listing(db, project):
         if eid in rows:
             rows[eid]['character_ids'].append(cid)
     return list(rows.values())
+
+
+def _cast(db,project,eid,*,visible=False):
+    return {r[0] for r in db.execute("""SELECT t.character_id FROM timeline_cast t
+        JOIN characters c ON c.id=t.character_id AND c.project_id=t.project_id
+        WHERE t.project_id=? AND t.event_id=? AND (?=0 OR c.deleted_at IS NULL)""",(project,eid,visible))}
+
+
+def _duplicates(db,project,row,members):
+    fields=('title','moment','description','sort_order','branch','story_id')
+    where=' AND '.join(f'{key} IS ?' for key in fields)
+    rows=db.execute(f'SELECT * FROM timeline_events WHERE project_id=? AND deleted_at IS NULL AND {where}',
+                    (project,*(row[k] for k in fields)))
+    return [dict(r,character_ids=sorted(members)) for r in rows if _cast(db,project,r['id'])==members]
 
 
 def handle(db, method, parts, body):
@@ -53,7 +68,14 @@ def handle(db, method, parts, body):
         row=db.execute('SELECT * FROM timeline_events WHERE project_id=? AND id=? AND deleted_at IS NOT NULL',(project,eid)).fetchone()
         if not row: raise Error(404,'未找到待恢复的事件')
         if row['story_id']: core.entity(db,'stories',project,row['story_id'])
-        core._member_ids(db,project,[r[0] for r in db.execute('SELECT character_id FROM timeline_cast WHERE project_id=? AND event_id=?',(project,eid))])
+        members=_cast(db,project,eid)
+        core._member_ids(db,project,list(members))
+        matches=_duplicates(db,project,row,members)
+        if matches:
+            expected={r['id']:r['revision'] for r in matches}
+            if body.get('keep_duplicates')!=expected or body.get('revision')!=row['revision']:
+                raise Error(409,'时间线上已有相同事件，请核对后选择是否保留两条',
+                            details={'duplicates':matches,'revision':row['revision']})
         db.execute('UPDATE timeline_events SET deleted_at=NULL,revision=revision+1 WHERE id=?',(eid,))
         return {'id':eid}
     if len(parts)==3 and method=='GET':
@@ -61,27 +83,35 @@ def handle(db, method, parts, body):
     if (len(parts),method) not in ((3,'POST'),(4,'PATCH'),(4,'DELETE')):
         raise Error(405,'时间线不支持该操作')
     eid = parts[3] if len(parts)==4 else core.new_id()
+    row={}
     if len(parts)==4:
-        row=db.execute('SELECT revision FROM timeline_events WHERE project_id=? AND id=? AND deleted_at IS NULL',(project,eid)).fetchone()
+        row=db.execute('SELECT * FROM timeline_events WHERE project_id=? AND id=? AND deleted_at IS NULL',(project,eid)).fetchone()
         if not row: raise Error(404,'事件不存在')
-        core._require_revision(body,row[0])
+        core._require_revision(body,row['revision'])
+        row=dict(row)
     if method=='DELETE':
         db.execute('UPDATE timeline_events SET deleted_at=?,revision=revision+1 WHERE project_id=? AND id=?',(core.now(),project,eid))
         return {'id':eid}
-    text=[core._text(body.get(k,''),k,limit,k=='title') for k,limit in [('title',120),('moment',120),('description',4000)]]
-    members=core._member_ids(db,project,body.get('character_ids',[]))
-    order=body.get('sort_order',0)
+    text=[core._text(body.get(k,row.get(k,'')),k,limit,k=='title') for k,limit in [('title',120),('moment',120),('description',4000)]]
+    visible=_cast(db,project,eid,visible=True) if row else set()
+    members=set(core._member_ids(db,project,body['character_ids'])) if 'character_ids' in body else visible
+    order=body.get('sort_order',row.get('sort_order',0))
     if type(order) is not int or abs(order)>2147483647: raise Error(422,'顺序须为整数')
-    sid=body.get('story_id') or None
-    if sid: core.entity(db,'stories',project,core._text(sid,'剧情',100))
+    sid=body.get('story_id',row.get('story_id')) or None
+    if sid and sid!=row.get('story_id'):
+        core.entity(db,'stories',project,core._text(sid,'剧情',100))
+    elif not sid and row.get('story_id') and body.get('unlink_hidden_story') is not True:
+        if core.entity(db,'stories',project,row['story_id'],deleted=True)['deleted_at']:
+            sid=row['story_id']
     args=(*text,order,sid,project,eid)
     if method=='POST':
         db.execute('INSERT INTO timeline_events(title,moment,description,sort_order,story_id,project_id,id) VALUES(?,?,?,?,?,?,?)',args)
     else:
         db.execute('UPDATE timeline_events SET title=?,moment=?,description=?,sort_order=?,story_id=?,revision=revision+1 WHERE project_id=? AND id=?',args)
-        db.execute('DELETE FROM timeline_cast WHERE event_id=?',(eid,))
-    db.execute('UPDATE timeline_events SET branch=? WHERE id=?',(core._text(body.get('branch',''),'分支',120),eid))
-    db.executemany('INSERT INTO timeline_cast VALUES(?,?,?)',[(project,eid,c) for c in members])
+        db.executemany('DELETE FROM timeline_cast WHERE project_id=? AND event_id=? AND character_id=?',
+                       [(project,eid,c) for c in visible-members])
+    db.execute('UPDATE timeline_events SET branch=? WHERE id=?',(core._text(body.get('branch',row.get('branch','')),'分支',120),eid))
+    db.executemany('INSERT INTO timeline_cast VALUES(?,?,?)',[(project,eid,c) for c in members-visible])
     return {'id':eid}
 
 

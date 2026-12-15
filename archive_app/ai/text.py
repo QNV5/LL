@@ -61,29 +61,30 @@ def complete(text, instructions, *, history=(), schema=None, max_tokens=1600, co
                                           'strict': True, 'schema': schema}}
     limit = 2 * 1024 * 1024 if schema else 256 * 1024
     try:
-        ticket=usage.reserve(config['model'],payload)
-        if ticket and ticket[3] is not None:
-            field='max_completion_tokens' if chat else 'max_output_tokens'
-            payload[field]=min(payload.get(field,max_tokens),ticket[3])
-        with open_text(connection, payload) as response:
-            raw = response.read(limit + 1)
-        if len(raw) > limit:
-            raise Error(502, '模型响应过大')
-        result = json.loads(raw)
-        if chat:
-            choice = result['choices'][0]
-            if choice.get('finish_reason') in ('length', 'content_filter'):
-                raise Error(502, '模型未完成回答，请缩短输入后再试')
-            answer = choice['message']['content'].strip()
-        else:
-            if result.get('status') != 'completed':
-                raise Error(502, '模型未完成回答，请缩短输入后再试')
-            answer = '\n'.join(part['text'] for msg in result['output'] for part in msg.get('content', [])
-                               if part.get('type') == 'output_text').strip()
-        usage.finish(ticket,result,answer)
-        if not answer or (not schema and len(answer) > 16000):
-            raise Error(502, '模型回答为空或过长')
-        return answer
+        with usage.track(config['model'],payload) as call:
+            if call.remaining is not None:
+                field='max_completion_tokens' if chat else 'max_output_tokens'
+                payload[field]=min(payload.get(field,max_tokens),call.remaining)
+            with open_text(connection, payload) as response:
+                call.responded=True
+                raw = response.read(limit + 1)
+            if len(raw) > limit:
+                raise Error(502, '模型响应过大')
+            result = call.result = json.loads(raw)
+            if chat:
+                choice = result['choices'][0]
+                if choice.get('finish_reason') in ('length', 'content_filter'):
+                    raise Error(502, '模型未完成回答，请缩短输入后再试')
+                answer = choice['message']['content'].strip()
+            else:
+                if result.get('status') != 'completed':
+                    raise Error(502, '模型未完成回答，请缩短输入后再试')
+                answer = '\n'.join(part['text'] for msg in result['output'] for part in msg.get('content', [])
+                                   if part.get('type') == 'output_text').strip()
+            call.output=answer
+            if not answer or (not schema and len(answer) > 16000):
+                raise Error(502, '模型回答为空或过长')
+            return answer
     except (OSError, HTTPException) as exc:
         raise Error(503, '文本接口提前断开，请稍后重试') from exc
     except (ValueError, TypeError, IndexError, KeyError, AttributeError) as exc:

@@ -174,6 +174,7 @@ export async function api(path, method = "GET", body, signal) {
   if (!res.ok) {
     const error = new Error(data.message || data.error || `请求失败 (${res.status})`);
     error.status = res.status;
+    error.details = data.details;
     throw error;
   }
   return data;
@@ -204,7 +205,7 @@ export function modal(title, html, onSave = null, submit = "保存") {
     b.disabled = true;
     $("#editor-fields").inert = true;
     try {
-      await onSave(data);
+      if (await onSave(data) === false) return;
       finishDraft(true);
       d.close();
     } catch (err) {
@@ -401,7 +402,8 @@ register("page", (n) => {
   refresh();
 });
 function searchBar(hint, extras = "") {
-  return `<form class="toolbar" id="filters"><label class="filter-field filter-query"><span>关键词</span><input type="search" name="query" aria-label="关键词" placeholder="${esc(hint)}" value="${esc(state.query)}"></label>${extras}<button type="submit">筛选</button></form>`;
+  const canSave=editAllowed() && ['characters','stories','assets'].includes(state.area);
+  return `<form class="toolbar filter-bar" id="filters" data-area="${state.area}"><label class="filter-field filter-query"><span>关键词</span><input type="search" name="query" aria-label="关键词" placeholder="${esc(hint)}" value="${esc(state.query)}"></label>${extras}<div class="actions filter-buttons"><button type="submit" class="primary">筛选</button>${canSave?btn('保存当前筛选','save-filter'):''}</div></form>`;
 }
 function wireView() {
   if (state.area === "worldview") wireWorldview();
@@ -518,7 +520,7 @@ function characterList() {
     (matches.length
       ? pageList(
           matches,
-          (items) => state.characterRows ? '<div class="row-list">'+items.map(c=>'<article class="row panel">'+btn(displayName(c),'char',c.id,'title-btn')+'<span>'+esc([c.occupation,c.faction,...c.tags].filter(Boolean).join(' · '))+'</span>'+favorite('characters',c.id)+'</article>').join('')+'</div>' :
+          (items) => state.characterRows ? '<div class="row-list">'+items.map(c=>'<article class="row panel character-list-row">'+btn(displayName(c),'char',c.id,'title-btn')+'<span>'+esc([c.occupation,c.faction,...c.tags].filter(Boolean).join(' · '))+'</span>'+favorite('characters',c.id)+'</article>').join('')+'</div>' :
             `<div class="grid character-grid">${items
               .map((c) => {
                 const a = portrait(c);
@@ -705,7 +707,7 @@ async function storyPage() {
   return (
     heading(s.name, controls) +
     (due.length?'<section class="panel">本章待回收伏笔 · '+esc(due.map(r=>r.name).join('、'))+btn('查看伏笔','manage-clues')+'</section>':'') +
-    `<div class="story-detail-cards"><section class="panel"><h3>${esc(labels.story[s.kind])}</h3><div class="chat-markdown rich-reading story-summary">${renderMarkdown(s.summary)}</div><div class="chat-markdown rich-reading story-content">${renderMarkdown(s.content)}</div><h3>涉及角色</h3><div class="actions" data-person-list>${(s.character_ids || []).map((id) => btn(displayName(state.chars.find((c) => c.id === id)), "char", id)+esc(s.participation?.[id])).join("") || "暂无"}</div></section>${placeSection}<section class="panel"><h2>场景媒体</h2>${editAllowed()?btn("上传场景素材","upload"):""}${mediaGrid(state.assets.filter(a=>a.story_ids?.includes(s.id)))}</section><section aria-label="文本版本"><h2>文本版本</h2>${await historyList("stories", s)}</section></div>`
+    `<div class="story-detail-cards"><section class="panel"><h3>${esc(labels.story[s.kind])}</h3><div class="chat-markdown rich-reading story-summary">${renderMarkdown(s.summary)}</div><div class="chat-markdown rich-reading story-content">${renderMarkdown(s.content)}</div><h3>涉及角色</h3><div class="actions" data-person-list>${(s.character_ids || []).map((id) => '<div class="story-person">'+btn(displayName(state.chars.find((c) => c.id === id)), "char", id)+(s.participation?.[id]?'<span>'+esc(s.participation[id])+'</span>':'')+'</div>').join("") || "暂无"}</div></section>${placeSection}<section class="panel"><div class="bar"><h2>场景媒体</h2>${editAllowed()?btn("上传场景素材","upload"):""}</div>${mediaGrid(state.assets.filter(a=>a.story_ids?.includes(s.id)))}</section><section aria-label="文本版本"><h2>文本版本</h2>${await historyList("stories", s)}</section></div>`
   );
 }
 
@@ -717,19 +719,22 @@ export async function editStory(id, draft = null) {
         character_ids:
           state.area === "characters" && state.id ? [state.id] : [],
       };
+  // The agent workspace does not hydrate the full story/character lists.
+  const choices = draft ? await projectAPI('/agent') : {stories:state.stories,characters:state.chars};
+  if (project !== state.project || !editAllowed()) return;
   if (draft) {
-    if (project !== state.project || !editAllowed()) return;
     if (id && s.revision !== draft.revision) throw new Error('目标已更新，请重新生成，或另存为新剧情');
     s.content = draft.content;
     s.character_ids = [...new Set([...s.character_ids, ...draft.cast])];
     if (!id) Object.assign(s, { kind: 'chapter', sort_order: draft.order });
   }
+  const forks=Object.fromEntries(choices.stories.filter(r=>r.id!==id).map(r=>[r.id,r.name]));
+  if (s.fork_id && !Object.hasOwn(forks,s.fork_id)) forks[s.fork_id]='原分叉章节暂不可用（保留关联）';
   modal(
     draft ? (id ? '审核草稿并更新剧情' : '保存为新剧情') : (id ? "编辑剧情" : "新增剧情"),
-    field("name", "标题", s.name, "text", "required") +
+    '<div class="form-grid story-fields">'+field("name", "标题", s.name, "text", "required") +
       select("kind", "类型", labels.story, s.kind || "event") +
-      '<div class="form-grid">'+field('volume','卷名',s.volume)+field('branch','世界线（留空为主线）',s.branch)+
-      select('fork_id','分叉章节',{'':'无',...Object.fromEntries(state.stories.filter(r=>r.id!==id).map(r=>[r.id,r.name]))},s.fork_id)+'</div>'+
+      field('volume','卷名',s.volume) +
       field(
         "sort_order",
         "排列序号",
@@ -737,14 +742,16 @@ export async function editStory(id, draft = null) {
         "number",
         'required step="1"',
       ) +
+      field('branch','世界线（留空为主线）',s.branch)+
+      select('fork_id','分叉章节',{'':'无',...forks},s.fork_id)+'</div>'+
       field("summary", "摘要", s.summary, "textarea", 'rows="3"') +
       field("content", "正文", s.content, "richtext") +
-      `<div><button type="button" id="generate-summary">用 AI 总结剧情</button>
+      `<div class="summary-tools"><button type="button" id="generate-summary">用 AI 总结剧情</button>
         <small>将当前正文和已保存的世界观发送至已配置的 AI 接口。</small>
         <div class="prose" id="summary-preview" aria-live="polite"></div>
         <button type="button" id="apply-summary" hidden>采用此摘要</button></div>` +
       "<h3>涉及角色</h3>" +
-      linkFields('character',draft?.characters || state.chars,s.character_ids,s.participation,true),
+      linkFields('character',choices.characters,s.character_ids,s.participation,true),
     async (f) => {
       if (project.id !== state.project?.id) throw new Error('项目已切换，请重新打开剧情');
       const data = {
@@ -946,9 +953,19 @@ register("restore-version", async (n) => {
     "还原历史版本",
     `<p>将版本 ${esc(n)} 的文本内容保存为新版本。${state.area === 'characters' ? '保留当前有效封面，无封面时显示姓名。' : ''}</p>`,
     async () => {
-      await projectAPI(base + "/revisions/" + seg(n) + "/restore", "POST", {
-        revision: current.revision,
-      });
+      const choice = $('#editor [name=fork_action]');
+      try {
+        await projectAPI(base + "/revisions/" + seg(n) + "/restore", "POST", {
+          revision: current.revision, fork_action: choice?.value,
+        });
+      } catch (err) {
+        if (!err.details?.trashed_fork || choice) throw err;
+        $('#editor-fields').insertAdjacentHTML('beforeend', '<p class="readonly">分叉来源「'+esc(err.details.trashed_fork)+'」已移入回收站。</p>'+
+          select('fork_action','还原方式',{'':'请选择','restore':'同时恢复来源章节，保留分叉关联','skip':'仅还原可用内容，清除本版分叉关联'}));
+        $('#editor [name=fork_action]').required=true;
+        $('#submit-dialog').textContent='确认还原';
+        return false;
+      }
       notify("版本已还原");
       await refresh();
     },
@@ -1147,8 +1164,8 @@ async function trashPage() {
       return `<article class="row panel"><div><strong>${esc(item.title || item.name)}</strong><p>${esc(entityLabels[kind])} · ${esc(item.deleted_at)}</p></div>${restore}</article>`;
     });
     const emptyText = items.length ? "没有符合条件的记录。" : "回收站为空。";
-    return `<h2>${title}（${matches.length}）</h2>` + (rows.length
-      ? `<div class="row-list">${rows.join("")}</div>` : `<p class="muted">${emptyText}</p>`);
+    return `<section class="trash-section"><h2>${title}（${matches.length}）</h2>` + (rows.length
+      ? `<div class="row-list">${rows.join("")}</div>` : `<p class="muted">${emptyText}</p>`) + "</section>";
   };
   const showEntities = state.project && state.trashKind !== "projects";
   const showProjects = !state.trashKind || state.trashKind === "projects";
@@ -1161,7 +1178,25 @@ register("restore-item", async (key) => {
   const [kind, id] = key.split("/");
   if (kind === "projects")
     await api("/projects/" + seg(id) + "/restore", "POST", {});
-  else await projectAPI("/" + kind + "/" + seg(id) + "/restore", "POST", {});
+  else {
+    const route=pathFor('/'+kind+'/'+seg(id)+'/restore');
+    try { await api(route,'POST',{}); }
+    catch (err) {
+      const matches=err.details?.duplicates;
+      if (kind!=='timeline' || !matches?.length) throw err;
+      const revisions=Object.fromEntries(matches.map(r=>[r.id,r.revision]));
+      const cards=matches.map(r=>{
+        const story=state.stories.find(s=>s.id===r.story_id)?.name;
+        return '<article class="panel"><h3>'+esc(r.title)+'</h3><p>'+esc([r.branch||'主线',r.moment||'时间未定','顺序 '+r.sort_order,story,memberNames(r.character_ids)].filter(Boolean).join(' · '))+'</p><p class="prose">'+esc(r.description)+'</p></article>';
+      }).join('');
+      modal('已有相同事件','<p>以下事件与待恢复的记录完全一致。取消会保留回收站中的记录。</p>'+cards,async ()=>{
+        await api(route,'POST',{keep_duplicates:revisions,revision:err.details.revision});
+        notify('已恢复并保留同名事件');
+        await refresh();
+      },'仍然恢复并保留两条');
+      return;
+    }
+  }
   notify("已恢复");
   await refresh();
 });
@@ -1334,12 +1369,13 @@ async function backupPanel() {
   const last = config.last;
   return `<section class="panel"><h2>整库备份</h2><p class="muted">包含所有项目、版本历史、私密备注及原始媒体。备份包未加密。</p>
     <dl class="settings-details">
+      <dt>当前数据库</dt><dd>${esc(config.current)}</dd>
       <dt>定时备份</dt><dd>${config.enabled ? '每天 ' + esc(config.time) + '（服务器本地时间）' : '已关闭'}</dd>
+      <dt>保留份数</dt><dd>${config.retain_count ? '最近 '+config.retain_count+' 份' : '全部保留'}</dd>
       <dt>保存目录</dt><dd>${esc(config.directory)}</dd>
       <dt>自动上传</dt><dd>${esc(config.remote || '已关闭')}</dd>
       ${last ? `<dt>最近一次</dt><dd>${esc(last.at)} · ${esc(last.message)}${last.file ? `<span>${esc(last.file)}</span>` : ''}</dd>` : ''}
-    </dl><div class="actions">${btn('立即备份', 'backup-run')}${btn('备份设置', 'backup-config')}${btn('恢复到独立副本','restore-copy')}${config.current!==config.original ? btn('下次启动回到原库','reset-copy') : ''}</div>
-    <p>当前数据库 · ${esc(config.current)}<br>定时备份 · ${config.retain_count ? '保留最近 '+config.retain_count+' 份' : '全部保留'}</p></section>`;
+    </dl><div class="actions">${btn('立即备份', 'backup-run')}${btn('备份设置', 'backup-config')}${btn('恢复到独立副本','restore-copy')}${config.current!==config.original ? btn('下次启动回到原库','reset-copy') : ''}</div></section>`;
 }
 register('reset-copy',async () => {
   if (!confirm('下次启动改用原数据库？当前副本将保留。')) return;
@@ -1482,9 +1518,9 @@ async function settingsPage() {
         ${p.description ? `<p class="prose">${esc(p.description)}</p>` : ''}
         <div class="actions">${editAllowed() ? btn("编辑项目", "edit-project", "", "primary") : ''}${btn(editAllowed() ? '编辑世界观' : '查看世界观', 'nav', 'worldview')}</div></section>
       <section class="panel"><h2>项目 AI 功能</h2>
-        <div class="actions">${btn('对外提供 MCP', 'agent-mcp')}${btn('外部 MCP 服务', 'external-mcp')}</div>
         <dl class="settings-details"><dt>关系分析</dt><dd>${esc(labels.ai[p.ai_mode])}</dd>
           <dt>剧情差异总结</dt><dd>${p.diff_ai_enabled ? '已开启' : '已关闭'}</dd></dl>
+        <div class="actions">${btn('对外提供 MCP', 'agent-mcp')}${btn('外部 MCP 服务', 'external-mcp')}</div>
         ${editAllowed() ? `<div class="actions">${btn('选择项目分析模式', 'edit-project')}${btn(p.diff_ai_enabled ? '关闭 AI 差异总结' : '开启 AI 差异总结', 'toggle-diff-ai')}</div>` : ''}</section>
       ${skillPanel(p)}
     </div>

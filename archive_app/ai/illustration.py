@@ -69,25 +69,25 @@ def render(prompt, refs, options=None, expected_model=None):
     headers['Content-Type'] = content_type
     request = Request(base + endpoint, data=body or json.dumps(payload).encode(), headers=headers)
     try:
-        ticket=usage.reserve(model,{'prompt':prompt})
-        with build_opener(NoRedirect()).open(request, timeout=240) as response:
-            raw = response.read(30 * media.MIB + 1)
-        if len(raw) > 30 * media.MIB:
-            raise Error(502, '生图响应过大')
-        result = json.loads(raw)
-        usage.finish(ticket,result)
-        if fmt == 'gemini':
-            parts = result['candidates'][0]['content']['parts']
-            encoded = next(p['inlineData']['data'] for p in parts if 'inlineData' in p)
-        elif fmt == 'openai':
-            encoded = result['data'][0]['b64_json']
-        else:
-            encoded = result['images'][0]
-        image = base64.b64decode(encoded, validate=True)
-        mime = media.detect(image[:512], '')
-        if not mime.startswith('image/') or len(image) > media.LIMIT['image']:
-            raise Error(502, '接口输出不是支持的图片或超过 20 MB')
-        return mime, image
+        with usage.track(model,{'prompt':prompt}) as call:
+            with build_opener(NoRedirect()).open(request, timeout=240) as response:
+                call.responded=True
+                raw = response.read(30 * media.MIB + 1)
+            if len(raw) > 30 * media.MIB:
+                raise Error(502, '生图响应过大')
+            result = call.result = json.loads(raw)
+            if fmt == 'gemini':
+                parts = result['candidates'][0]['content']['parts']
+                encoded = next(p['inlineData']['data'] for p in parts if 'inlineData' in p)
+            elif fmt == 'openai':
+                encoded = result['data'][0]['b64_json']
+            else:
+                encoded = result['images'][0]
+            image = base64.b64decode(encoded, validate=True)
+            mime = media.detect(image[:512], '')
+            if not mime.startswith('image/') or len(image) > media.LIMIT['image']:
+                raise Error(502, '接口输出不是支持的图片或超过 20 MB')
+            return mime, image
     except HTTPError as exc:
         raise Error(502, f'生图接口返回 HTTP {exc.code}，请检查模型、接口格式和参考图支持情况') from exc
     except (OSError, URLError, IncompleteRead) as exc:

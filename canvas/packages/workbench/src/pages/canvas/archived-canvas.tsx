@@ -27,10 +27,14 @@ export function ArchivedCanvas({project, back}: {project: CanvasProject; back: (
     const height = Math.max(1, ...nodes.map(n => n.position.y + n.height)) - y + 24;
     const byId = new Map(nodes.map(n => [n.id, n]));
     return <main className="flex h-full flex-col bg-background text-foreground">
-        <header className="flex items-center gap-4 border-b p-3">
-            <button onClick={back}>返回画布列表</button><strong>{project.title} · 已归档，只读</strong>
-            <button onClick={() => setZoom(Math.max(0.1,zoom/1.25))}>缩小</button>
-            <button onClick={() => setZoom(Math.min(3,zoom*1.25))}>放大</button>
+        <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b p-3">
+            <button className="shrink-0" onClick={back}>返回画布列表</button>
+            <strong className="min-w-0 flex-1 basis-48 break-words">{project.title} · 已归档，只读</strong>
+            <div className="ml-auto flex items-center gap-2">
+                <button className="rounded-md border px-3 py-1" onClick={() => setZoom(Math.max(0.1,zoom/1.25))}>缩小</button>
+                <output className="min-w-12 text-center tabular-nums">{Math.round(zoom*100)}%</output>
+                <button className="rounded-md border px-3 py-1" onClick={() => setZoom(Math.min(3,zoom*1.25))}>放大</button>
+            </div>
         </header>
         <div className="flex-1 overflow-auto">
             <div className="relative" style={{width,height,zoom}}>

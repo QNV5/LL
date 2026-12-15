@@ -83,9 +83,9 @@ export function CanvasProjectCard({ project, readOnly }: { project: CanvasProjec
                     </button>
                 )}
             </div>
-            <div className="mt-8 flex items-end justify-between gap-3">
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-stone-500">{`更新于 ${new Date(project.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}`}</p>
-                <div className="flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
+                <div className="ml-auto flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
                     {editing ? (
                         <>
                             <Button variant="ghost" size="icon-xs" onClick={saveTitle} aria-label="保存名称"><Check className="size-4" /></Button>

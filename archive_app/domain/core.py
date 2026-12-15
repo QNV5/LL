@@ -88,6 +88,10 @@ def init(db):
             if col not in {r[1] for r in db.execute(f'PRAGMA table_info({table})')}:
                 default = '{}' if col=='custom_fields' else ''
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT NOT NULL DEFAULT '{default}'")
+    if 'analysis_revision' not in {row[1] for row in db.execute('PRAGMA table_info(stories)')}:
+        db.execute('ALTER TABLE stories ADD COLUMN analysis_revision INTEGER NOT NULL DEFAULT 1')
+        # Older revisions do not contain cast membership, so only trust the current baseline.
+        db.execute('UPDATE stories SET analysis_revision=revision')
     if 'wardrobe' not in {row[1] for row in db.execute('PRAGMA table_info(characters)')}:
         db.execute("ALTER TABLE characters ADD COLUMN wardrobe TEXT NOT NULL DEFAULT '[]'")
     if 'cover_asset_id' not in {row[1] for row in db.execute('PRAGMA table_info(characters)')}:
@@ -285,12 +289,13 @@ def _save(db, table, p, body, key=None, restore_snapshot=False):
     key = key or new_id()
     old_members = _story_members(db,p,key,True) if table == "stories" and old else []
     members = _member_ids(db,p,body["character_ids"]) if table == "stories" and "character_ids" in body else old_members
-    if table=='characters' and 'custom_fields' in changes:
+    if table=='characters' and ('custom_fields' in changes or restore_snapshot):
         from archive_app.domain.organizer import validate_values
-        values['custom_fields']=validate_values(db,p,changes['custom_fields'],old)
+        values['custom_fields']=validate_values(db,p,changes.get('custom_fields',{}),old,restore=restore_snapshot)
     if table=='stories' and changes.get('fork_id'):
         if changes['fork_id']==key: raise Error(422,'不能从当前章节分叉')
-        entity(db,'stories',p,changes['fork_id'])
+        if not old or changes['fork_id']!=old['fork_id']:
+            entity(db,'stories',p,changes['fork_id'])
     participation = body.get('participation',{}) if table=='stories' else {}
     if not isinstance(participation,dict) or not set(participation).issubset(members):
         raise Error(422,'参与说明必须对应已选角色')
@@ -303,6 +308,9 @@ def _save(db, table, p, body, key=None, restore_snapshot=False):
     stamp = now()
     rev = old["revision"] + 1 if old else 1
     data = {**_stored(values),"revision":rev,"updated_at":stamp}
+    analyze_story = table == 'stories' and (not old or bool(changed & {'content','summary'}) or old_members != members)
+    if analyze_story:
+        data['analysis_revision']=rev
     if old:
         if not _update(db,table,data,"project_id=? AND id=? AND revision=? AND deleted_at IS NULL",(p,key,old["revision"])):
             raise Error(409,"档案已被更新，请刷新后再保存")
@@ -319,7 +327,7 @@ def _save(db, table, p, body, key=None, restore_snapshot=False):
     db.execute("UPDATE projects SET updated_at=? WHERE id=?",(stamp,p))
     if table == "characters" and (not old or changed-{"notes", "cover_asset_id", "custom_fields"}):
         _enqueue(db,p,[key])
-    if table == "stories" and (not old or changed & {'content','summary'} or old_members != members):
+    if analyze_story:
         from archive_app.domain.relations import enqueue_story
         enqueue_story(db,p,key)
     return _with_links(db,table,entity(db,table,p,key))
@@ -580,5 +588,17 @@ def handle(db, method, parts, body):
         if not previous:
             raise Error(404,'此版本不存在')
         _require_revision(body,row['revision'])
-        return _save(db,table,p,{**json.loads(previous[0]),'revision':row['revision']},key,True)
+        snapshot=json.loads(previous[0])
+        if table=='stories' and snapshot.get('fork_id'):
+            origin=entity(db,'stories',p,snapshot['fork_id'],deleted=True)
+            if origin['deleted_at']:
+                action=body.get('fork_action')
+                if action=='restore':
+                    handle(db,'POST',['projects',p,'stories',origin['id'],'restore'],{})
+                elif action=='skip':
+                    snapshot['fork_id']=''
+                else:
+                    raise Error(409,'分叉来源已移入回收站，请先恢复来源或选择仅还原可用内容',
+                                details={'trashed_fork':origin['name']})
+        return _save(db,table,p,{**snapshot,'revision':row['revision']},key,True)
     return NotImplemented

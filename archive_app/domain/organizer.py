@@ -18,9 +18,12 @@ def listing(db,p,kind=None):
         if (not kind or r['kind']==kind) and (not r['removed'] or r['kind']=='field')]
 
 
-def validate_values(db,p,values,old):
+def validate_values(db,p,values,old,*,restore=False):
     result=dict(old['custom_fields'] if old else {})
     definitions={r['id']:r for r in listing(db,p,'field')}
+    if restore:
+        # Active fields belong to the snapshot. Retired values remain accessible in the archive.
+        result={k:v for k,v in result.items() if k not in definitions or definitions[k]['removed']}
     for key,value in values.items():
         item=definitions.get(key)
         if not item: raise Error(422,'自定义字段不存在')

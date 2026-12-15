@@ -89,6 +89,16 @@ def init(db):
         db.execute('DROP TABLE legacy_relationships')
     db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS unique_live_edge ON relationships(
         project_id, source_id, target_id, type, temporal_status, ifnull(story_id,'')) WHERE deleted_at IS NULL""")
+    if 'story_id' not in {r[1] for r in db.execute('PRAGMA table_info(suggestions)')}:
+        db.execute('ALTER TABLE suggestions ADD COLUMN story_id TEXT REFERENCES stories(id)')
+        # Rebuild only pending proposals. An accepted review may have deliberately chosen another scope.
+        for row in db.execute("SELECT * FROM suggestions WHERE status='pending' AND json_extract(evidence,'$.kind')='stories'").fetchall():
+            sid=json.loads(row['evidence'])['entity_id']
+            if not db.execute('SELECT 1 FROM stories WHERE project_id=? AND id=?',(row['project_id'],sid)).fetchone():
+                continue
+            match=_matching(db,row['project_id'],dict(row,story_id=sid))
+            db.execute('UPDATE suggestions SET story_id=?,base_id=?,base_revision=? WHERE id=?',
+                       (sid,match['id'] if match else None,match['revision'] if match else None,row['id']))
     if 'story_id' not in {r[1] for r in db.execute('PRAGMA table_info(analysis_jobs)')}:
         db.execute('ALTER TABLE analysis_jobs ADD COLUMN story_id TEXT REFERENCES stories(id)')
     db.execute('CREATE INDEX IF NOT EXISTS jobs_story ON analysis_jobs(project_id,story_id,status)')
@@ -331,12 +341,16 @@ def _is_current(db,p,deps):
     for table,key,version in deps:
         if table not in ('characters','stories'):
             return False
-        row=db.execute(f'SELECT revision FROM {table} WHERE project_id=? AND id=? AND deleted_at IS NULL',(p,key)).fetchone()
+        if table=='stories':
+            story=db.execute("""SELECT revision,analysis_revision FROM stories
+                WHERE project_id=? AND id=? AND deleted_at IS NULL""",(p,key)).fetchone()
+            if not story or not story['analysis_revision'] <= version <= story['revision']:
+                return False
+            continue
+        row=db.execute('SELECT revision FROM characters WHERE project_id=? AND id=? AND deleted_at IS NULL',(p,key)).fetchone()
         if not row:
             return False
         if row[0] != version:
-            if table != 'characters':
-                return False
             # Existing dependencies and quotations keep their original revision numbers.
             history = db.execute("""SELECT snapshot FROM characters_revisions
                 WHERE project_id=? AND entity_id=? AND revision IN (?,?)""",(p,key,version,row[0])).fetchall()
@@ -363,7 +377,7 @@ def _save_suggestions(db,job,data,items):
         if (not job.get('story_id') and job['character_id'] not in ends) or not ends<=ids or not quote or len(quote)>600 or not ref or quote not in ref['text']:
             continue
         try:
-            v=_edge(db,p,item)
+            v=_edge(db,p,{**item,'story_id':ref['entity_id'] if ref['kind']=='stories' else None})
         except Error:
             continue
         evidence={k:ref[k] for k in ('kind','entity_id','field','revision')}
@@ -378,8 +392,8 @@ def _save_suggestions(db,job,data,items):
         deps=[('characters',r[0],r[1]) for r in db.execute('SELECT id,revision FROM characters WHERE project_id=? AND id IN (?,?)',(p,v['source_id'],v['target_id']))]
         if ref['kind']=='stories':
             deps.append(('stories',ref['entity_id'],ref['revision']))
-        db.execute('''INSERT INTO suggestions(id,project_id,job_id,source_id,target_id,type,description,strength,temporal_status,evidence,deps,signature,status,provider,base_id,base_revision,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-          (uid(),p,job['id'],v['source_id'],v['target_id'],v['type'],v['description'],v['strength'],v['temporal_status'],packed(evidence),packed(deps),sig,'pending',job['mode'],existing['id'] if existing else None,existing['revision'] if existing else None,now()))
+        db.execute('''INSERT INTO suggestions(id,project_id,job_id,source_id,target_id,type,description,strength,temporal_status,evidence,deps,signature,status,provider,base_id,base_revision,created_at,story_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+          (uid(),p,job['id'],v['source_id'],v['target_id'],v['type'],v['description'],v['strength'],v['temporal_status'],packed(evidence),packed(deps),sig,'pending',job['mode'],existing['id'] if existing else None,existing['revision'] if existing else None,now(),v['story_id']))
         count+=1
     return count
 
@@ -571,15 +585,18 @@ def handle(db,method,parts,body):
         if row['status']!='pending' or not _is_current(db,p,json.loads(row['deps'])):
             raise Error(409,'建议依据已变化或已经审核，请刷新')
         if action=='accepted':
-            existing=_matching(db,p,row)
-            if (existing['id'] if existing else None)!=row['base_id'] or (existing and existing['revision']!=row['base_revision']):
-                raise Error(409,'对应的正式关系已经变化，请手动复核')
             edits=body.get('edits',body)
             if not isinstance(edits,dict): raise Error(400,'关系修改格式不正确')
             editable=('source_id','target_id','type','description','strength','temporal_status','story_id')
             v=_edge(db,p,{**dict(row),**{k:edits[k] for k in editable if k in edits}})
-            if existing and any(v[k]!=existing[k] for k in ('source_id','target_id','type','temporal_status','story_id')):
-                existing=None  # A redirected proposal must leave the original relationship intact.
+            existing=_matching(db,p,v)
+            same_key=all(v[k]==row[k] for k in ('source_id','target_id','type','temporal_status','story_id'))
+            expected=body.get('expected')
+            if 'expected' not in body and same_key and row['base_id']:
+                expected={'id':row['base_id'],'revision':row['base_revision']}
+            actual={'id':existing['id'],'revision':existing['revision']} if existing else None
+            if expected!=actual:
+                raise Error(409,'选定范围的正式关系已变化，请重新打开审核并核对版本')
             relationship_id=_persist(db,p,v,'reviewed',json.loads(row['evidence']),existing)
             db.execute('INSERT INTO suggestion_reviews(suggestion_id,relationship_id,confirmed_fields) VALUES(?,?,?)',
                        (row['id'],relationship_id,packed(v)))

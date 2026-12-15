@@ -64,8 +64,10 @@ export function filterTools() {
     const row=(state.area==='characters'?state.chars:state.stories).find(c=>c.id===r.data.target);
     return row?btn('★ '+displayName(row),state.area==='characters'?'char':'story',row.id):'';
   }).join('');
-  return '<div class="actions">'+(editAllowed()?btn('保存当前筛选','save-filter'):'')+
-    saved.map(r=>btn(r.name,'use-filter',r.id)+(editAllowed()?btn('移除','remove-entry',r.id):'')).join('')+links+'</div>';
+  const filters=saved.map(r=>'<span class="saved-filter">'+btn(r.name,'use-filter',r.id)+
+    (editAllowed()?btn('移除','remove-entry',r.id):'')+'</span>').join('');
+  return (filters?'<div class="actions saved-views"><small>常用筛选</small>'+filters+'</div>':'')+
+    (links?'<div class="actions saved-views"><small>收藏</small>'+links+'</div>':'');
 }
 function member(kind,detail={}) {
   return '<div class="form-grid">'+select('member',kind==='item'?'经手人':'成员',choices(state.chars,'不记录'),detail.character)+

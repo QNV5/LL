@@ -15,7 +15,7 @@ export function worldviewPage() {
   }
   return heading('世界观', historyButton + '<button class="primary" id="worldview-extract">提取世界观</button>') + `
     <section class="panel worldview-editor">
-      <div class="actions"><label>设定分类 <select id="worldview-category"></select></label>
+      <div class="actions worldview-categories"><label class="field">设定分类 <select id="worldview-category"></select></label>
         <button id="worldview-section">编辑分类</button><button id="worldview-new">新建分类</button></div>
       <ll-rich-editor id="worldview-text"><textarea aria-label="作品世界观" placeholder="写下作品设定，或点击「提取世界观」从全部文章中整理。"></textarea></ll-rich-editor>
       <div class="bar"><small id="worldview-count"></small><span role="status" id="worldview-status"></span></div>

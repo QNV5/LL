@@ -175,7 +175,8 @@ export async function agentPage() {
   const controls = '<select id="chat-select" aria-label="重开会话">' + options(Object.fromEntries(records.map(r=>[r.id,r.name])),chat.record?.id) + '</select>' +
     (project.archived ? '' : '<button id="chat-new">新建会话</button><button id="chat-rename">重命名</button><button id="chat-delete">删除会话</button>' +
     (mode === 'simulate' ? '<button id="chat-story">转为剧情</button>' : ''));
-  return heading('对话', controls + btn('对外提供 MCP', 'agent-mcp') + '<button id="clear-agent" type="button">清空对话</button>') + `
+  return heading('对话', btn('对外提供 MCP', 'agent-mcp') + '<button id="clear-agent" type="button">清空对话</button>') + `
+    <div class="actions chat-sessions">${controls}</div>
     <form class="panel agent-panel" data-mode="${mode}" data-ready="${configured && !missing}">
       <div class="agent-bar"><div class="tabs" aria-label="对话方式">${tabs}</div>
         ${configured ? `<small>${esc(model)}</small>` : btn('配置文本接口', 'ai-settings', '', 'primary')}</div>
@@ -393,7 +394,7 @@ export function wireAgent() {
         const items=lines.filter(l=>l.floor>=Number(f.get('start')) && l.floor<=Number(f.get('end')));
         if (!items.length) throw Error('所选范围没有记录。');
         const cast=[...new Set(items.map(l=>l.character_id).filter(id=>chat.data.characters.some(c=>c.id===id)))];
-        setTimeout(()=>editStory('',{cast,characters:chat.data.characters,order:(chat.data.stories.at(-1)?.sort_order || 0)+1,
+        setTimeout(()=>editStory('',{cast,order:(chat.data.stories.at(-1)?.sort_order || 0)+1,
           content:items.map(l=>(l.character_id===null ? '旁白' : l.name) + '：' + l.content).join('\n\n')}).catch(err=>notify(err.message)),0);
       },'预览并编辑');
     };
@@ -417,8 +418,7 @@ export function wireAgent() {
 
   let displayed = [];
   function drawLog() {
-    const start = 0;
-    const recent = chat.turns.slice(start);
+    const recent = chat.turns;
     const follow = !sim || !log.children.length || log.scrollHeight - log.clientHeight - log.scrollTop < 60;
     // During autoplay keep existing articles in place so reading, focus and expanded sources survive.
     if (sim) {
@@ -429,7 +429,7 @@ export function wireAgent() {
       }
     } else log.replaceChildren();
     for (let i = displayed.length; i < recent.length; i++) {
-      log.insertAdjacentHTML('beforeend', turnView(recent[i], start + i, mode, chat.palette));
+      log.insertAdjacentHTML('beforeend', turnView(recent[i], i, mode, chat.palette));
     }
     if (sim) displayed = [...recent];
     if (chat.pending) log.insertAdjacentHTML('beforeend', turnView(chat.pending, -1, mode, chat.palette));
@@ -522,7 +522,7 @@ export function wireAgent() {
     const id = update === undefined ? '' : turn.setup.story_id;
     const last = chat.data.stories.at(-1);
     try {
-      await editStory(id, { content: turn.reply, cast: turn.setup.character_ids, characters: chat.data.characters,
+      await editStory(id, { content: turn.reply, cast: turn.setup.character_ids || [],
         order: last ? Math.min(last.sort_order + 1, 2147483647) : 0,
         revision: turn.sources.find(s => s.id === id && s.kind === 'stories')?.revision });
     } catch (error) { notify(error.message); }

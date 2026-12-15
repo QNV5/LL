@@ -520,7 +520,10 @@ class Handler(BaseHTTPRequestHandler):
             with usage.scope(self.server.db_path,p,feature):
                 self.dispatch()
         except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError): pass
-        except Error as exc: self.payload(exc.status,{'error':str(exc),'message':str(exc)})
+        except Error as exc:
+            payload={'error':str(exc),'message':str(exc)}
+            if exc.details is not None: payload['details']=exc.details
+            self.payload(exc.status,payload)
         except (UnicodeError,ValueError) as exc: self.payload(400,{'error':'请求格式不正确','message':'请求格式不正确'})
         except sqlite3.IntegrityError: self.payload(409,{'error':'资料约束冲突，请刷新后重试'})
         except Exception:

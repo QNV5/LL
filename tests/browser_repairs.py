@@ -9,6 +9,97 @@ from archive_app import server
 from archive_app.domain import core
 
 
+def verify_review_and_restore(page,home,api,c,s):
+    # A writing conversation owns its own compact story list.
+    req=page.request
+    branch=req.post(api+'/stories',data=dict(name='支线',branch='平行',fork_id=s,content='原始文本',character_ids=[c])).json()
+    path=api+'/stories/'+branch['id']
+    turn=dict(question='改写',reply='创作会话提交的新正文',setup=dict(story_id=branch['id'],character_ids=[c]),
+              sources=[dict(title='支线',kind='stories',id=branch['id'],revision=1)])
+    assert req.post(api+'/conversations',data=dict(name='创作',mode='write',transcript=dict(turns=[turn]))).ok
+    page.goto(home+'agent//write')
+    page.locator('button[data-update]').first.click()
+    fork=page.locator('#editor[open] [name=fork_id]')
+    fork.wait_for()
+    assert fork.input_value()==s and fork.locator('option').count()>=2,(fork.inner_html(),fork.input_value(),s)
+    page.locator('#submit-dialog').click()
+    page.locator('#editor').wait_for(state='hidden')
+    assert req.get(path).json()['fork_id']==s
+    page.locator('button[data-act=edit-story]').first.click()
+    page.locator('#editor[open]').wait_for()
+    assert fork.input_value()==s
+    page.locator('#cancel-dialog').click()
+    assert req.delete(api+'/stories/'+s,data={}).ok
+    page.locator('[data-act=restore-version][data-id="1"]').click()
+    page.locator('#submit-dialog').click()
+    page.locator('#editor [name=fork_action]').select_option('restore')
+    page.locator('#submit-dialog').click()
+    page.locator('#editor').wait_for(state='hidden')
+    assert req.get(path).json()['content']=='原始文本'
+    assert req.get(api+'/stories/'+s).ok
+
+    event=dict(title='码头相遇',story_id=s,character_ids=[c],description='事件原文')
+    existing=req.post(api+'/timeline',data=event).json()['id']
+    for target in ('/stories/'+s,'/characters/'+c):
+        assert req.delete(api+target,data={}).ok
+    page.goto(home+'timeline')
+    page.locator('[data-act=timeline-edit]').first.click()
+    page.locator('#editor[open] [name=title]').fill('再次相遇')
+    page.locator('#submit-dialog').click()
+    page.locator('#editor').wait_for(state='hidden')
+    for target in ('/stories/'+s,'/characters/'+c):
+        assert req.post(api+target+'/restore',data={}).ok
+    saved=req.get(api+'/timeline').json()[0]
+    assert saved['story_id']==s and saved['character_ids']==[c]
+    event['title']='再次相遇'
+    assert req.delete(api+'/timeline/'+existing,data={'revision':2}).ok
+    assert req.post(api+'/timeline',data=event).ok
+    page.goto(home+'trash')
+    restore=page.locator('button[data-act=restore-item][data-id="timeline/'+existing+'"]')
+    restore.click()
+    page.locator('#editor').get_by_text('事件原文',exact=True).wait_for()
+    page.locator('#cancel-dialog').click()
+    assert len(req.get(api+'/timeline').json())==1
+    restore.click()
+    page.locator('#editor[open]').wait_for()
+    page.locator('#submit-dialog').click()
+    page.locator('#editor').wait_for(state='hidden')
+    assert len(req.get(api+'/timeline').json())==2
+
+    field=next(r['id'] for r in req.get(api+'/organizer').json()['records'] if r['kind']=='field')
+    before=req.get(api+'/characters/'+c).json()
+    assert req.patch(api+'/characters/'+c,data={'revision':before['revision'],'custom_fields':{field:55}}).ok
+    page.goto(home+'characters/'+c+'/history')
+    page.locator('[data-act=restore-version][data-id="1"]').click()
+    page.locator('#submit-dialog').click()
+    page.locator('#editor').wait_for(state='hidden')
+    assert req.get(api+'/characters/'+c).json()['custom_fields']=={}
+    assert req.patch(api,data={'ai_mode':'offline'}).ok
+    b=next(row for row in req.get(api+'/characters').json() if row['name']=='阿梨')
+    story=req.post(api+'/stories',data=dict(name='同行',content='林海守护阿梨。',character_ids=[c,b['id']])).json()
+    for sid,label in [(story['id'],'章节原值'),(None,'全局原值')]:
+        assert req.post(api+'/relationships',data=dict(source_id=c,target_id=b['id'],type='protects',
+            description=label,story_id=sid,strength=1)).ok
+    assert req.post(api+'/stories/'+story['id']+'/analyze',data={}).ok
+    return story['id']
+
+
+def confirm_scoped_review(page,home,api,sid):
+    page.goto(home+'suggestions')
+    page.locator('[data-act=accept-suggestion]').first.click()
+    scope=page.locator('#editor[open] select[name=story_id]')
+    comparison=page.locator('#editor .relation-compare')
+    assert scope.input_value()==sid and '章节原值' in comparison.inner_text()
+    scope.select_option('')
+    assert '全局原值' in comparison.inner_text()
+    scope.select_option(sid)
+    assert '章节原值' in comparison.inner_text()
+    page.locator('#submit-dialog').click()
+    page.locator('#editor').wait_for(state='hidden')
+    edges=[r for r in page.request.get(api+'/relationships').json() if r['type']=='protects']
+    assert len(edges)==2 and all(e['revision']==(2 if e['story_id']==sid else 1) for e in edges)
+
+
 def main():
     with tempfile.TemporaryDirectory() as work, server.ArchiveServer(('127.0.0.1',0),server.Handler) as app, sync_playwright() as playwright:
         path=app.db_path=Path(work)/'temp.sqlite3'
@@ -165,6 +256,10 @@ def main():
             content=page.locator('#editor textarea[name=content]').input_value()
             assert '旁白：落雨。' in content and '林海：走吧。' in content and '天色暗了' not in content,content
             page.locator('#cancel-dialog').click()
+            from archive_app.domain import relations
+            chapter=verify_review_and_restore(page,home,api,c,s)
+            assert relations.worker_once(lambda:server.connect(path))
+            confirm_scoped_review(page,home,api,chapter)
             page.goto(url+'/canvas?owner=project&ownerId='+p)
             page.get_by_text('新建画布',exact=True).first.click(timeout=16000)
             page.get_by_text('画布 1',exact=True).first.click()

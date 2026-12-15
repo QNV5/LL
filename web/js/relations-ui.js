@@ -148,8 +148,8 @@ export async function relationPage() {
         ? btn("＋ 新增关系", "edit-relation", "", "primary")
         : "",
     ) +
-    `<div class="toolbar"><label>聚焦角色 <select data-onchange="graphFocus">${options({ "": "全部角色", ...names() }, focus)}</select></label><label>关系类型 <select data-onchange="graphType">${options({ "": "全部类型", ...types() }, state.graphType)}</select></label><label>时间状态 <select data-onchange="graphTime">${options({ "": "全部状态", ...times }, state.graphTime)}</select></label></div>` +
-    '<div class="toolbar">'+select('graphStory','剧情范围',{'':'全部','global':'全局设定',...Object.fromEntries(state.stories.map(s=>[s.id,s.name]))},state.graphStory).replace('<select ','<select data-onchange="graphStory" ')+
+    `<div class="toolbar relation-filters"><label>聚焦角色 <select data-onchange="graphFocus">${options({ "": "全部角色", ...names() }, focus)}</select></label><label>关系类型 <select data-onchange="graphType">${options({ "": "全部类型", ...types() }, state.graphType)}</select></label><label>时间状态 <select data-onchange="graphTime">${options({ "": "全部状态", ...times }, state.graphTime)}</select></label>` +
+    select('graphStory','剧情范围',{'':'全部','global':'全局设定',...Object.fromEntries(state.stories.map(s=>[s.id,s.name]))},state.graphStory).replace('<select ','<select data-onchange="graphStory" ')+
     btn(state.showPending?'隐藏待审核建议':'叠加待审核建议','toggle-proposals')+'</div>'+
     graph(visible, [...rows,...pending]) +
     pending.map(r=>{
@@ -193,7 +193,7 @@ export async function characterRelations(c) {
 }
 function editFields(r) {
   return (
-    select("type", "关系类型", types(), r.type || "friend") +
+    '<div class="form-grid">'+select("type", "关系类型", types(), r.type || "friend") +
     select("story_id","剧情范围",{"":"全局设定",...Object.fromEntries(state.stories.map(s=>[s.id,s.name]))},r.story_id || "") +
     select(
       "temporal_status",
@@ -207,7 +207,7 @@ function editFields(r) {
       r.strength || 3,
       "number",
       'required min="1" max="5" step="1"',
-    ) +
+    ) + "</div>" +
     field(
       "description",
       "关系描述",
@@ -219,9 +219,9 @@ function editFields(r) {
 }
 function endpointFields(source, target) {
   const characters = names();
-  return select("source_id", "发起角色", characters, source) +
-    select("target_id", "目标角色", characters, target) +
-    '<button type="button" data-act="swap-endpoints">交换两端角色</button>';
+  return '<div class="relation-endpoints">'+select("source_id", "发起角色", characters, source) +
+    '<button type="button" data-act="swap-endpoints" aria-label="交换两端角色" title="交换两端角色">⇄</button>'+
+    select("target_id", "目标角色", characters, target)+'</div>';
 }
 function correctedResult(r) {
   const final = r.confirmed_fields;
@@ -281,7 +281,7 @@ export async function suggestionReview() {
   return (
     heading("分析", btn("刷新进度", "reload")+(editAllowed() && state.project.ai_mode!=='off'?btn('分批分析','batch-analyze','','primary'):'')) +
     batchProgress(allJobs) + usagePanel(usage) +
-    `<div class="toolbar"><label>涉及角色 <select data-onchange="reviewMember">${options({"":"全部角色", ...names()}, member)}</select></label><label>建议状态 <select data-onchange="suggestStatus">${options({ "": "全部状态", ...statuses }, state.suggestStatus)}</select></label><small>项目模式 · ${esc(labels.ai[state.project.ai_mode])}</small></div>` +
+    `<div class="toolbar analysis-filters"><label>涉及角色 <select data-onchange="reviewMember">${options({"":"全部角色", ...names()}, member)}</select></label><label>建议状态 <select data-onchange="suggestStatus">${options({ "": "全部状态", ...statuses }, state.suggestStatus)}</select></label><small>项目模式 · ${esc(labels.ai[state.project.ai_mode])}</small></div>` +
     list +
     "<h2>最近分析任务</h2>" +
     `<div class="row-list">${jobs.map((j) => `<article class="row panel"><div><strong>${esc(j.story_id ? '剧情 · ' + j.story_name : j.character_name)}</strong><p>${esc(jobStatuses[j.status] || j.status)} · ${esc(labels.ai[j.mode])} · ${esc(j.result_count)} 条建议</p><small>${esc(j.updated_at)}</small>${j.error ? `<p class="form-error">${esc(j.error)}</p>` : ""}</div>${editAllowed() && state.project.ai_mode !== "off" && !["running", "queued"].includes(j.status) ? btn("重新分析", j.story_id ? "analyze-story" : "reanalyze", j.story_id || j.character_id) : ""}</article>`).join("") || '<p class="muted">暂无分析任务。</p>'}</div>`
@@ -300,10 +300,11 @@ function batchProgress(jobs) {
 }
 function usagePanel(data) {
   const names={semantic:'语义检索',ask:'档案问答',simulate:'剧情模拟',write:'剧情创作',agent:'对话',relationships:'关系',summary:'剧情摘要',review:'校对',extract:'世界观',locations:'地点',illustrations:'插画','canvas-agent':'画布对话','canvas-image':'画布生图','diff-summary':'版本比较',analyze:'时间线','illustration-prompt':'提示词'};
-  return '<details class="panel"><summary>今日用量 '+data.today.toLocaleString()+' / '+(data.limit||'不限')+' Token · 按模型查看用量与费用</summary>'+
+  const states={failed:'请求失败，已释放预留',reserved:'调用中，预留额度',unknown:'用量未知，暂保留输入预估',estimated:'估算',actual:'服务商返回'};
+  return '<details class="panel usage-panel"><summary>今日用量 '+data.today.toLocaleString()+' / '+(data.limit||'不限')+' Token'+(data.held?' · 暂留 '+data.held+' Token':'')+' · 按模型查看用量与费用</summary>'+
     '<p>费用按当前设置的每百万 Token 单价估算，缺少单价时留空。未返回用量的图片请求仅估算文字输入。</p>'+
     data.rows.map(row=>'<article class="row"><div>'+esc(row.day+' · '+row.model+' · '+(names[row.feature]||row.feature))+
-      '<p>'+row.calls+' 次 · 输入 '+row.input+' · 输出 '+row.output+' · '+(row.received?'服务商返回':'估算')+(row.cost===null?'':' · 约 '+row.cost.toFixed(5))+'</p></div>'+
+      '<p>'+row.calls+' 次 · 输入 '+row.input+' · 输出 '+row.output+' · '+(row.failed && row.status!=='failed'?'调用失败 · ':'')+states[row.status]+(row.cost===null?'':' · 约 '+row.cost.toFixed(5))+'</p></div>'+
       (editAllowed()?btn('设置单价','usage-rate',row.model):'')+'</article>').join('')+'</details>';
 }
 async function runBatch(data) {
@@ -341,6 +342,7 @@ export function bindRelationActions() {
     const source = form.elements.namedItem("source_id");
     const target = form.elements.namedItem("target_id");
     [source.value, target.value] = [target.value, source.value];
+    source.dispatchEvent(new Event('change',{bubbles:true}));
   });
   register("relation-detail", async (id) => {
     const r = (await projectAPI("/relationships")).find((x) => x.id === id);
@@ -379,17 +381,24 @@ export function bindRelationActions() {
     );
   });
   register("accept-suggestion", async (id) => {
-    const r = (await projectAPI("/suggestions?status=pending")).find(
-      (x) => x.id === id,
-    );
+    const [suggestions,relations]=await Promise.all([projectAPI('/suggestions?status=pending'),projectAPI('/relationships')]);
+    const r=suggestions.find(x=>x.id===id);
     if (!r) throw new Error("建议已变化，请刷新");
+    const match=f=>relations.find(edge=>{
+      const source=f.get('source_id'),target=f.get('target_id');
+      return edge.type===f.get('type') && edge.temporal_status===f.get('temporal_status') &&
+        (edge.story_id || '')===f.get('story_id') && ((edge.source_id===source && edge.target_id===target) ||
+          (edge.symmetric && edge.source_id===target && edge.target_id===source));
+    });
     modal(
       "审核并确认",
       `<p>原建议：${esc(pairLabel(r))} · ${esc(types()[r.type])}</p><blockquote>${esc(r.evidence?.quote)}</blockquote>` +
-        endpointFields(r.source_id, r.target_id) + editFields(r),
+        endpointFields(r.source_id, r.target_id) + editFields(r) + '<section class="panel relation-compare" aria-live="polite"></section>',
       async (f) => {
         if (f.get("source_id") === f.get("target_id")) throw new Error("请选择两个不同的角色");
+        const previous=match(f);
         await projectAPI("/suggestions/" + seg(id) + "/accept", "POST", {
+          expected:previous?{id:previous.id,revision:previous.revision}:null,
           edits: { ...formObject(f), strength: Number(f.get("strength")) },
         });
         notify("建议已确认并加入图谱");
@@ -397,5 +406,19 @@ export function bindRelationActions() {
       },
       "确认关系",
     );
+    const panel=document.querySelector('#editor .relation-compare');
+    const form=panel.closest('form');
+    const update=()=>{
+      const f=new FormData(form),previous=match(f);
+      const describe=(label,strength,description)=>'<div><strong>'+esc(label)+' · 强度 '+esc(strength)+'</strong><p class="prose">'+esc(description || '暂无描述')+'</p></div>';
+      panel.innerHTML=previous?'<h3>将更新「'+esc(scopeLabel(previous))+'」中的现有关系</h3><div class="form-grid">'+
+        describe('已保存版本 '+previous.revision,previous.strength,previous.description)+describe('本次确认',f.get('strength'),f.get('description'))+'</div>':
+        '<p>此范围内没有匹配的关系，确认后会新建。</p>';
+      document.querySelector('#submit-dialog').textContent=previous?'确认更新关系':'确认新增关系';
+    };
+    for (const el of form.querySelectorAll('#editor-fields select, #editor-fields input, #editor-fields textarea')) {
+      el.addEventListener(el.tagName==='SELECT'?'change':'input',update);
+    }
+    update();
   });
 }

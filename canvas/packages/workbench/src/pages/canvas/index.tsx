@@ -67,36 +67,36 @@ export default function CanvasPage() {
     return (
         <main className="canvas-library generation-workspace-controls h-full overflow-auto bg-background text-stone-950 dark:text-stone-100">
             <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 sm:p-6">
-                <header className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-4 dark:border-stone-800">
-                    <div>
+                <header className="canvas-library-header">
+                    <div className="min-w-0">
                         <h1 className="text-xl font-semibold">{archiveOwner ? "画布" : "旧画布"}</h1>
-                        {archiveOwner && <p className="mt-1 text-sm text-muted-foreground">{ownerInfo?.name}{readOnly && " · 已归档，只读"}</p>}
+                        {archiveOwner && <p className="mt-1 truncate text-sm text-muted-foreground" title={ownerInfo?.name}>{ownerInfo?.name}{readOnly && " · 已归档，只读"}</p>}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    {projects.length > 0 && <div className="canvas-bulk-actions" role="group" aria-label="批量操作">
                         {selectedIds.length ? (
                             <>
                                 <Button variant="outline" disabled={!hydrated} onClick={() => void exportProjects(projects.filter((project) => selectedIds.includes(project.id)), `画布-${selectedIds.length}`)}>
                                     <Download className="size-4" />下载选中
                                 </Button>
-                                <Button variant="outline" disabled={readOnly || !hydrated} onClick={() => setDeleteIds(selectedIds)}>
+                                {!readOnly && <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(selectedIds)}>
                                     删除选中
-                                </Button>
+                                </Button>}
                             </>
                         ) : null}
-                        {projects.length ? (
-                            <Button variant="outline" disabled={readOnly || !hydrated} onClick={() => setDeleteIds(projects.map((project) => project.id))}>
+                        {!readOnly && (
+                            <Button variant="outline" disabled={!hydrated} onClick={() => setDeleteIds(projects.map((project) => project.id))}>
                                 删除全部
                             </Button>
-                        ) : null}
-                        {archiveOwner && !readOnly && <>
+                        )}
+                    </div>}
+                    {archiveOwner && !readOnly && <div className="canvas-create-actions" role="group" aria-label="添加画布">
                         <Button variant="outline" disabled={!hydrated} onClick={() => inputRef.current?.click()}>
                             <FileUp className="size-4" />导入画布
                         </Button>
                         <Button disabled={!hydrated || creating} aria-busy={creating} onClick={createCanvas}>
                             {creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}新建画布
                         </Button>
-                        </>}
-                    </div>
+                    </div>}
                 </header>
 
                 {!hydrated ? (

@@ -367,3 +367,167 @@ class Repairs(unittest.TestCase):
         with patch.object(semantic.text,'complete',side_effect=model):
             results=semantic.search(self.db,self.p,{'q':'伤心'},lambda:None)
         self.assertEqual([r['name'] for r in results],['港口'])
+
+    def test_fork_restore_requires_explicit_choice(self):
+        source=self.request('stories','POST',name='来源')
+        branch=self.request('stories','POST',name='平行世界',fork_id=source['id'],content='最初')
+        path='stories/'+branch['id']
+        origin='stories/'+source['id']
+        self.request(origin,'DELETE')
+        changed=self.request(path,'PATCH',revision=1,content='编辑',fork_id=source['id'])
+        self.assertEqual(changed['fork_id'],source['id'])
+        restore=path+'/revisions/1/restore'
+        with self.assertRaises(Error) as blocked: self.request(restore,'POST',revision=2)
+        self.assertEqual(blocked.exception.status,409)
+        self.assertEqual(blocked.exception.details,{'trashed_fork':'来源'})
+        self.assertEqual(self.request(path)['revision'],2)
+        text=self.request(restore,'POST',revision=2,fork_action='skip')
+        self.assertEqual((text['fork_id'],text['content']),('','最初'))
+        self.assertEqual(len(self.request('trash')),1)
+        restored=self.request(restore,'POST',revision=3,fork_action='restore')
+        self.assertEqual((restored['fork_id'],restored['revision']),(source['id'],4))
+        self.assertFalse(self.request('trash'))
+
+    def test_event_partial_patch_and_explicit_unlink(self):
+        a,b=[self.request('characters','POST',name=n)['id'] for n in '甲乙']
+        sid=self.request('stories','POST',name='幕后')['id']
+        path='timeline/'+self.request('timeline','POST',title='起程',moment='夏天',branch='东线',
+            character_ids=[a,b],story_id=sid,sort_order=6)['id']
+        targets=['characters/'+a,'stories/'+sid]
+        for target in targets: self.request(target,'DELETE')
+        visible=self.request('timeline')[0]
+        self.assertEqual(visible['character_ids'],[b])
+        self.assertTrue(visible['hidden_story'])
+        self.request(path,'PATCH',title='返程',revision=1,story_id='',character_ids=[])
+        for target in targets: self.request(target+'/restore','POST')
+        e=self.request('timeline')[0]
+        self.assertEqual((e['character_ids'],e['story_id'],e['branch'],e['moment'],e['sort_order']),([a],sid,'东线','夏天',6))
+        self.request(path,'PATCH',revision=2,story_id='',character_ids=[])
+        self.assertIsNone(self.request('timeline')[0]['story_id'])
+        self.assertFalse(self.request('timeline')[0]['character_ids'])
+
+    def test_restore_snapshot_replaces_only_active_custom_values(self):
+        active,retired=[self.request('organizer','POST',name=n,kind='field',data={'type':'number'})['id'] for n in ('等级','旧等级')]
+        path='characters/'+self.request('characters','POST',name='甲')['id']
+        self.request(path,'PATCH',revision=1,custom_fields={active:55,retired:8})
+        self.request('organizer/'+retired,'DELETE',revision=1)
+        result=self.request(path+'/revisions/1/restore','POST',revision=2)
+        self.assertEqual(result['custom_fields'],{retired:8})
+        self.assertEqual(self.request(path+'/revisions')[0]['snapshot']['custom_fields'],{retired:8})
+        restored=self.request(path+'/revisions/2/restore','POST',revision=3)
+        self.assertEqual(restored['custom_fields'],{active:55,retired:8})
+
+    def test_unsent_call_releases_budget_and_can_retry(self):
+        from archive_app.ai import text
+        self.request('','PATCH',daily_tokens=50)
+        connection=({'format':'chat','model':'m'},'http://localhost','')
+        reply=json.dumps({'choices':[{'message':{'content':'ok'}}],'usage':{'prompt_tokens':17,'completion_tokens':2}}).encode()
+        with usage.scope(self.path,self.p,'ask'), patch.object(text,'open_text',side_effect=[Error(503,'发送前失败'),io.BytesIO(reply)]) as transport:
+            with self.assertRaises(Error) as first: text.complete('a','b',connection=connection)
+            self.assertEqual(first.exception.status,503)
+            report=self.request('usage')
+            self.assertEqual((report['today'],report['held'],report['rows'][0]['status']),(0,0,'failed'))
+            self.assertEqual(text.complete('a','b',connection=connection),'ok')
+            self.assertEqual(transport.call_count,2)
+        self.assertEqual(self.request('usage')['today'],19)
+
+    def test_unknown_usage_and_billed_failure_are_distinct(self):
+        from archive_app.ai import text
+        connection=({'format':'chat','model':'m'},'http://localhost','')
+        reply=json.dumps({'choices':[{'finish_reason':'length'}],'usage':{'prompt_tokens':9,'completion_tokens':10}}).encode()
+        with usage.scope(self.path,self.p,'ask'),patch.object(text,'open_text',side_effect=[io.BytesIO(b'{'),io.BytesIO(reply)]):
+            for _ in range(2):
+                with self.assertRaises(Error): text.complete('a','b',connection=connection)
+        report=self.request('usage')
+        self.assertEqual(report['today'],19)
+        self.assertGreater(report['held'],0)
+        self.assertEqual({(r['status'],r['failed']) for r in report['rows']},{('unknown',1),('actual',1)})
+
+    def story_proposal(self):
+        a,b=[self.request('characters','POST',name=n)['id'] for n in ('林海','阿梨')]
+        chapter=self.request('stories','POST',name='出航',character_ids=[a,b],content='林海守护阿梨。')
+        other=self.request('stories','POST',name='归航')
+        edge={'type':'protects','source_id':a,'target_id':b,'strength':1,'description':'旧描述'}
+        for sid in (None,chapter['id'],other['id']):
+            self.request('relationships','POST',story_id=sid,**edge)
+        self.request('stories/'+chapter['id']+'/analyze','POST')
+        relations.worker_once(lambda:server.connect(self.path))
+        proposal=self.request('suggestions',status='pending')[0]
+        existing={r['story_id']:r for r in self.request('relationships')}
+        return chapter,other,proposal,existing
+
+    def test_reorder_keeps_proposal_until_evidence_or_cast_changes(self):
+        chapter,other,proposal,_=self.story_proposal()
+        self.request('reorder','POST',stories=[dict(other,volume='上卷'),dict(chapter,volume='下卷')])
+        self.assertEqual(self.request('suggestions',status='pending')[0]['id'],proposal['id'])
+        self.assertEqual(self.request('suggestions')[0]['evidence']['revision'],1)
+        self.request('stories/'+chapter['id'],'PATCH',revision=2,character_ids=chapter['character_ids'][:1])
+        self.assertFalse(self.request('suggestions',status='pending'))
+
+    def test_scoped_review_updates_only_selected_relationship(self):
+        chapter,other,proposal,edges=self.story_proposal()
+        target=edges[chapter['id']]
+        self.assertEqual(proposal['story_id'],chapter['id'])
+        self.assertEqual((proposal['base_id'],proposal['base_revision']),(target['id'],1))
+        self.request('suggestions/'+proposal['id']+'/accept','POST',edits={'story_id':chapter['id'],'strength':5})
+        rows=self.request('relationships')
+        self.assertEqual(len(rows),3)
+        for r in rows:
+            self.assertEqual((r['revision'],r['strength']),(2,5) if r['id']==target['id'] else (1,1))
+
+    def test_redirected_review_checks_the_final_scope_revision(self):
+        chapter,other,proposal,edges=self.story_proposal()
+        target=edges[other['id']]
+        path='suggestions/'+proposal['id']+'/accept'
+        edits={'story_id':other['id'],'strength':4}
+        self.request('relationships/'+target['id'],'PATCH',revision=1,description='已更改')
+        with self.assertRaises(Error) as stale:
+            self.request(path,'POST',edits=edits,expected={'id':target['id'],'revision':1})
+        self.assertEqual(stale.exception.status,409)
+        self.request(path,'POST',edits=edits,expected={'id':target['id'],'revision':2})
+        for r in self.request('relationships'):
+            self.assertEqual(r['revision'],3 if r['id']==target['id'] else 1)
+
+    def test_duplicate_event_requires_confirmed_match(self):
+        a,b=[self.request('characters','POST',name=n)['id'] for n in '甲乙']
+        s=self.request('stories','POST',name='序章')['id']
+        data=dict(title='初遇',character_ids=[a,b],story_id=s,branch='西线',sort_order=12,moment='春日')
+        path='timeline/'+self.request('timeline','POST',**data)['id']
+        self.request(path,'DELETE',revision=1)
+        self.request('timeline','POST',**dict(data,branch='东线'))
+        self.request('timeline','POST',**dict(data,character_ids=[a]))
+        match=self.request('timeline','POST',**dict(data,character_ids=[b,a]))['id']
+        with self.assertRaises(Error) as conflict:self.request(path+'/restore','POST')
+        details=conflict.exception.details
+        self.assertEqual([r['id'] for r in details['duplicates']],[match])
+        self.assertEqual(len(self.request('timeline')),3)
+        self.request(path+'/restore','POST',revision=details['revision'],keep_duplicates={match:1})
+        self.assertEqual(len(self.request('timeline')),4)
+
+    def test_analysis_revision_survives_restart_but_not_text_changes(self):
+        chapter,_,proposal,_=self.story_proposal()
+        path='stories/'+chapter['id']
+        self.request(path,'PATCH',revision=1,volume='卷二')
+        server.initialize(self.path)
+        self.assertEqual(self.request('suggestions',status='pending')[0]['id'],proposal['id'])
+        self.request(path,'PATCH',revision=2,summary='摘要已变')
+        self.assertFalse(self.request('suggestions',status='pending'))
+        self.request(path+'/analyze','POST')
+        self.assertTrue(relations.worker_once(lambda:server.connect(self.path)))
+        self.assertTrue(self.request('suggestions',status='pending'))
+        self.request(path,'PATCH',revision=3,content='全新正文')
+        self.assertFalse(self.request('suggestions',status='pending'))
+
+    def test_budget_unknown_timeout_and_unsent_image(self):
+        from archive_app.ai import illustration,text
+        from urllib.error import URLError
+        config=({'format':'openai','model':'mock'},'http://127.0.0.1','')
+        with usage.scope(self.path,self.p,'illustrations'),patch.object(illustration.ai_config,'provider',return_value=config),patch.object(illustration,'build_opener') as opener:
+            opener.return_value.open.side_effect=URLError(ConnectionRefusedError())
+            with self.assertRaises(Error): illustration.render('测试',[])
+        self.assertEqual(self.request('usage')['held'],0)
+        self.assertEqual(self.request('usage')['rows'][0]['status'],'failed')
+        with usage.scope(self.path,self.p,'ask'),patch.object(text,'open_text',side_effect=TimeoutError()):
+            with self.assertRaises(Error): text.complete('a','b',connection=({'format':'chat','model':'mock'},'http://127.0.0.1',''))
+        self.assertEqual(self.request('usage')['today'],0)
+        self.assertGreater(self.request('usage')['held'],0)
