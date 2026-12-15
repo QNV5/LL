@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, build_opener
 
-from archive_app.ai import ai_config
+from archive_app.ai import ai_config, worldview
 from archive_app.ai.text import NoRedirect
 from archive_app.domain import core
 from archive_app.storage import media
@@ -101,7 +101,7 @@ def render(prompt, refs, options=None, expected_model=None):
         raise Error(502, '生图接口未返回有效图片，请检查所选模型和返回格式') from exc
 
 
-def canvas_images(body):
+def canvas_images(body, *, memory=None):
     if not isinstance(body, dict) or not isinstance(body.get('prompt'), str) or not body['prompt'].strip() or not isinstance(body.get('model'), str):
         raise Error(400, '请输入提示词并选择模型')
     count = body.get('count', 1)
@@ -124,7 +124,7 @@ def canvas_images(body):
     options = {key: body[key] for key in ('size', 'quality') if isinstance(body.get(key), str)}
     results = []
     for _ in range(count):
-        mime, image = render(body['prompt'], refs, options, expected_model=body['model'])
+        mime, image = render(worldview.background(memory) + body['prompt'], refs, options, expected_model=body['model'])
         results.append(f'data:{mime};base64,' + base64.b64encode(image).decode())
     return results
 
@@ -146,7 +146,7 @@ def generate(connect, path, project, body):
     reference_labels = []
     with closing(connect(path)) as db:
         db.execute('BEGIN')
-        media.project(db, project, True)
+        memory = core.get_project(db, project, write=True)['worldview']
         story = core.entity(db,'stories',project,sid) if sid else None
         cast = [core.entity(db,'characters',project,cid) for cid in ids]
         names = {character['id']: character['name'] for character in cast}
@@ -174,7 +174,7 @@ def generate(connect, path, project, body):
             with db.blobopen('asset_files','content',row['file_id'],readonly=True) as blob:
                 refs.append((row['mime'], blob.read()))
     with ai_config.for_database(path, image=True):
-        mime, data = render('\n'.join([prompt, *reference_labels]), refs)
+        mime, data = render(worldview.background(memory) + '\n'.join([prompt, *reference_labels]), refs)
     with closing(connect(path)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         asset = media.upload(db,project,{'name':'illustration.'+mime.split('/')[1], 'category':'cg', 'title':('插画 · '+title)[:250], 'story_id':sid, 'outfit':outfit},io.BytesIO(data),len(data))

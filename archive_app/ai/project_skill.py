@@ -88,7 +88,7 @@ def markdown(skill, snapshot):
     # JSON double-quoted scalars keep quotes, line breaks and YAML delimiters inside the value.
     description = json.dumps(skill['description'], ensure_ascii=False)
     if snapshot:
-        sources = '''先读 `references/project.json` 了解项目和导出时间。按名称在 `references/index.jsonl` 中查找条目，每行包含类型、标题、修订号和相对 Skill 根目录的 `path`。只读取与问题相关的文本文件，必要时按关键词检索 `references/`。索引中的 stories 按项目列表顺序排列。以相邻行定位上下文，不按标题猜测顺序。快照仅反映导出当时的内容。'''
+        sources = '''先读 `references/project.json` 了解项目、世界观和导出时间。按名称在 `references/index.jsonl` 中查找条目，每行包含类型、标题、修订号和相对 Skill 根目录的 `path`。只读取与问题相关的文本文件，必要时按关键词检索 `references/`。索引中的 stories 按项目列表顺序排列。以相邻行定位上下文，不按标题猜测顺序。快照仅反映导出当时的内容。'''
     else:
         sources = f'''本包只含模板。若已连接本项目的 MCP 服务 `{skill['name']}`，先用 `archive_overview` 核对项目，再用 `archive_search` 检索关键词，按返回的 `kind` 和 `id` 调用 `archive_read`。有 `next_offset` 时可用它继续翻页。未连接时，请用户提供相关资料。
 
@@ -126,7 +126,7 @@ def export(db, project_id, query, output):
     with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(root + 'SKILL.md', markdown(skill, snapshot))
         if snapshot:
-            info = {key: project[key] for key in ('name', 'type', 'description')}
+            info = {key: project[key] for key in ('name', 'type', 'description', 'worldview')}
             info['exported_at'] = core.now()
             archive.writestr(root + 'references/project.json', json.dumps(info, ensure_ascii=False, indent=2))
             index = []

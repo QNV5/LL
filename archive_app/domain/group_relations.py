@@ -3,6 +3,7 @@ from collections import Counter
 import json
 
 from archive_app.common import Error
+from archive_app.ai import worldview
 from archive_app.domain import core, relations, work_groups
 
 
@@ -66,7 +67,10 @@ def prepare(db, group, body):
     mode = body.get('mode', 'offline')
     if mode not in ('offline', 'cloud'):
         raise Error(400, '请选择有效的分析方式')
-    return mode, {'scope': 'group', 'characters': roster, 'evidence': evidence}
+    data = {'scope': 'group', 'characters': roster, 'evidence': evidence}
+    if mode == 'cloud':
+        data['worldview'] = worldview.for_projects(db, (r['project_id'] for r in [*characters, *stories]))
+    return mode, data
 
 
 def _names(row):

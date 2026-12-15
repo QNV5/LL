@@ -4,7 +4,7 @@ from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from archive_app.ai import ai_config
+from archive_app.ai import ai_config, worldview
 from archive_app.common import Error
 
 
@@ -85,5 +85,5 @@ def complete(text, instructions, *, history=(), schema=None, max_tokens=1600, co
         raise Error(502, '模型响应格式无效') from exc
 
 
-def request_summary(text, instructions):
-    return {'summary': complete(text, instructions)}
+def request_summary(text, instructions, *, memory=None):
+    return {'summary': complete(worldview.background(memory) + text, instructions)}

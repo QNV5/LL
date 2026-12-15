@@ -33,7 +33,7 @@ def tool(name, description, properties, required=()):
 
 
 TOOLS = [
-    tool('archive_overview', '读取授权项目的名称、类型和简介。', {}),
+    tool('archive_overview', '读取授权项目的名称、类型、简介和世界观。', {}),
     tool('archive_search', '按关键词检索角色、剧情、正式关系与时间线。省略 query 可浏览目录。'
          '用 next_offset 翻页，使用 kind 和 id 调用 archive_read 读取原文。', {
              'query': {'type': 'string', 'maxLength': 250}, 'kind': KIND, 'offset': OFFSET,

@@ -28,7 +28,7 @@ def export_project(db, project_id):
     if not db.in_transaction:
         db.execute('BEGIN')
     project = core.get_project(db, project_id)
-    manifest = {'schema_version': 1, 'project': {k: project[k] for k in ('name', 'description', 'type', 'custom_options')}}
+    manifest = {'schema_version': 1, 'project': {k: project[k] for k in ('name', 'description', 'type', 'worldview', 'custom_options')}}
     for table, fields in core.FIELDS.items():
         records = []
         for row in db.execute(f'SELECT id FROM {table} WHERE project_id=? AND deleted_at IS NULL', (project_id,)):
@@ -127,7 +127,7 @@ def receive(db, stream, size, commit):
 
 
 def import_project(db, m, bundle):
-    project=core.handle(db,'POST',['projects'],{**{k:m['project'].get(k,'') for k in ('name','description','type')},'ai_mode':'off'})
+    project=core.handle(db,'POST',['projects'],{**{k:m['project'].get(k,'') for k in ('name','description','type','worldview')},'ai_mode':'off'})
     p=project['id']; ids={}; story_ids={}; asset_ids={}
     for category, entries in m['project'].get('custom_options', {}).items():
         for name in entries.values():

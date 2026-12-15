@@ -20,7 +20,7 @@ CHARACTER_FIELDS = {
 def overview(db, project):
     info = core.get_project(db, project)
     return {'name': info['name'], 'type': info['type'], 'description': info['description'][:4000],
-            'truncated': len(info['description']) > 4000}
+            'worldview': info.get('worldview', ''), 'truncated': len(info['description']) > 4000}
 
 
 def focus_title(db, project, kind, record_id):

@@ -1,3 +1,4 @@
+import { worldviewPage, wireWorldview, leaveWorldview } from './worldview.js';
 import { bindSkill, skillPanel } from './project-skill.js';
 import { agentPage, bindAgent, wireAgent } from './agent.js';
 import { bindModelPicker, modelPickerFields } from './ai-model-picker.js';
@@ -73,6 +74,7 @@ export const labels = {
 const navs = {
   characters: ["◉", "角色"],
   stories: ["≡", "剧情"],
+  worldview: ["◎", "世界观"],
   assets: ["▧", "媒体库"],
   canvas: ["▱", "画布"],
   timeline: ["◷", "世界时间线"],
@@ -265,7 +267,7 @@ function route() {
 function sidebar() {
   const s = $("#side");
   const groups = [
-    ["创作资料", ["characters", "stories", "timeline", "assets", "canvas"]],
+    ["创作资料", ["characters", "stories", "worldview", "timeline", "assets", "canvas"]],
     ["分析与检索", ["agent", "relations", "suggestions", "search"]],
     ["项目管理", ["settings", "trash"]],
   ];
@@ -300,13 +302,14 @@ document.addEventListener("click", async (e) => {
     notify(err.message);
   }
 });
-function leaveConversation() {
+function leaveWorkspaceView() {
+  leaveWorldview();
   document.querySelector('form.agent-panel')?.dispatchEvent(new Event('agent-leave'));
 }
-window.addEventListener("pagehide", leaveConversation);
+window.addEventListener("pagehide", leaveWorkspaceView);
 window.addEventListener("hashchange", () => refresh());
 export async function refresh() {
-  leaveConversation();
+  leaveWorkspaceView();
   const request = ++state.token;
   const m = $("#archive-view");
   const programSettings = location.hash === "#/program-settings" || location.hash === "#/settings";
@@ -341,7 +344,7 @@ export async function refresh() {
     }
     if (canvasOwner) return;
     let rows = [[], [], []];
-    if (p && state.area !== "agent")
+    if (p && !["agent", "worldview"].includes(state.area))
       rows = await Promise.all(
         ["/characters", "/stories", "/assets"].map((x) => projectAPI(x)),
       );
@@ -381,6 +384,7 @@ function searchBar(hint, extras = "") {
   return `<form class="toolbar" id="filters"><label class="filter-field filter-query"><span>关键词</span><input type="search" name="query" aria-label="关键词" placeholder="${esc(hint)}" value="${esc(state.query)}"></label>${extras}<button type="submit">筛选</button></form>`;
 }
 function wireView() {
+  if (state.area === "worldview") wireWorldview();
   wireAgent();
   wireCharacterFilters($("#main"));
   const f = $("#filters");
@@ -643,7 +647,7 @@ async function storyPage() {
   const s = await projectAPI("/stories/" + seg(state.id));
   const places = await projectAPI("/stories/" + seg(s.id) + "/locations");
   const placeSection = `<section class="panel"><h2>文中地点</h2>${places.locations === null
-    ? (editAllowed() ? '<p>将本版剧情正文发送至已配置的 AI 接口，识别地点并提取原文引句。</p>' + btn('分析文中地点', 'analyze-locations', s.id) : '<p>本版尚无地点分析。</p>')
+    ? (editAllowed() ? '<p>将本版剧情正文和已保存的世界观发送至已配置的 AI 接口，识别地点并提取原文引句。</p>' + btn('分析文中地点', 'analyze-locations', s.id) : '<p>本版尚无地点分析。</p>')
     : places.locations.length ? `<ul>${places.locations.map(place => `<li><strong>${esc(place.name)}</strong><blockquote>${esc(place.quote)}</blockquote></li>`).join('')}</ul>` : '<p>本版正文未识别出地点。</p>'}</section>`;
   const controls =
     btn("返回剧情列表", "nav", "stories") + btn("带入对话", "agent-story", s.id) +
@@ -687,7 +691,7 @@ export async function editStory(id, draft = null) {
       field("summary", "摘要", s.summary, "textarea") +
       field("content", "正文", s.content, "textarea") +
       `<div><button type="button" id="generate-summary">用 AI 总结剧情</button>
-        <small>将当前正文发送至已配置的 AI 接口。</small>
+        <small>将当前正文和已保存的世界观发送至已配置的 AI 接口。</small>
         <p class="prose" id="summary-preview" aria-live="polite"></p>
         <button type="button" id="apply-summary" hidden>采用此摘要</button></div>` +
       "<h3>涉及角色</h3>" +
@@ -1125,7 +1129,7 @@ async function projectForm(isNew) {
       field("type", "项目类型", p.type || "其他") +
       field("description", "项目简介", p.description, "textarea") +
       select("ai_mode", "角色与剧情的关系分析", modes, p.ai_mode || "offline") +
-      '<p class="muted">选择 AI 接口分析后，本项目参与分析的角色资料与剧情原文将发送至配置的服务。' +
+      '<p class="muted">选择 AI 接口分析后，本项目参与分析的角色资料、剧情原文和世界观将发送至配置的服务。' +
       (!status.openai_configured ? "在程序设置中配置 AI 接口后即可选择此模式。" : "") +
       "</p>",
     async (f) => {
@@ -1360,7 +1364,7 @@ async function settingsPage() {
         <dl class="settings-details"><dt>项目名称</dt><dd>${esc(p.name)}</dd><dt>项目类型</dt><dd>${esc(p.type)}</dd>
           <dt>项目状态</dt><dd>${p.archived ? "已归档" : "可编辑"}</dd></dl>
         ${p.description ? `<p class="prose">${esc(p.description)}</p>` : ''}
-        ${editAllowed() ? btn("编辑项目", "edit-project", "", "primary") : ''}</section>
+        <div class="actions">${editAllowed() ? btn("编辑项目", "edit-project", "", "primary") : ''}${btn(editAllowed() ? '编辑世界观' : '查看世界观', 'nav', 'worldview')}</div></section>
       <section class="panel"><h2>项目 AI 功能</h2>
         <div class="actions">${btn('对外提供 MCP', 'agent-mcp')}${btn('外部 MCP 服务', 'external-mcp')}</div>
         <dl class="settings-details"><dt>关系分析</dt><dd>${esc(labels.ai[p.ai_mode])}</dd>
@@ -1378,6 +1382,7 @@ const views = {
   characters: characterPage,
   timeline: timelinePage,
   stories: storyPage,
+  worldview: worldviewPage,
   assets: mediaPage,
   relations: relationPage,
   suggestions: suggestionReview,

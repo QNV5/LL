@@ -6,7 +6,7 @@ export function skillPanel(project) {
     <p>为「${esc(project.name)}」单独设置 AI 的使用场景和指令。解压 ZIP 后，将包含 SKILL.md 的整个文件夹导入支持 Skill 的程序。</p>
     <form action="/api/projects/${seg(project.id)}/skill/export" method="get">
       <label class="skill-include"><input type="checkbox" name="knowledge" value="1" aria-describedby="skill-scope"> 附带项目知识库</label>
-      <p class="muted" id="skill-scope">默认只导出模板，可配合 MCP 使用。勾选后会附带项目简介、角色、剧情全文、正式关系和时间线，排除角色私密备注。资料更新后需重新导出。</p>
+      <p class="muted" id="skill-scope">默认只导出模板，可配合 MCP 使用。勾选后会附带项目简介、世界观、角色、剧情全文、正式关系和时间线，排除角色私密备注。资料更新后需重新导出。</p>
       <div class="actions">${btn(project.archived ? '查看模板' : '编辑模板', 'edit-skill', project.id)}
         <button type="submit" class="primary">导出 Skill</button></div>
     </form>

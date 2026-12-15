@@ -83,7 +83,7 @@ export function bindAgent() {
     if (project !== state.project) return;
     modal('连接外部 AI · MCP', `
       <p>将下面的配置合并到同机 MCP 客户端的配置文件，重启连接后即可检索「${esc(project.name)}」。</p>
-      <p class="muted">仅授权此项目的简介、角色、剧情、正式关系和时间线。工具只读，排除私密备注和回收站。客户端可能将结果发送给它的模型，请只连接可信客户端。</p>
+      <p class="muted">仅授权此项目的简介、世界观、角色、剧情、正式关系和时间线。工具只读，排除私密备注和回收站。客户端可能将结果发送给它的模型，请只连接可信客户端。</p>
       <label class="field">stdio 配置<textarea id="agent-config" rows="12" readonly>${esc(JSON.stringify(mcp, null, 2))}</textarea></label>
       <div class="actions"><button type="button" id="copy-agent-config">复制配置</button><small>移除配置并断开连接可停止共享。</small></div>`);
     const config = document.querySelector('#agent-config');

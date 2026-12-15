@@ -17,6 +17,7 @@ from archive_app import server
 from archive_app.ai import agent, ai_config, chat_context, illustration, knowledge, mcp_server, story_diff_summary
 from archive_app.common import Error
 from archive_app.domain import core, relations, timeline
+from archive_app.storage import exchange
 
 
 class Model(BaseHTTPRequestHandler):
@@ -228,6 +229,138 @@ class ApiTests(Archive):
             self.assertEqual(len(data), int(response.headers['Content-Length']))
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             return {name: archive.read(name).decode() for name in archive.namelist()}
+
+    def test_worldview_storage_export_and_conflicts(self):
+        route = f'/projects/{self.project}'
+        memory = '七日双月。\n潮汐由月相决定。'
+        self.assertEqual(self.request(route)['worldview'], '')
+        self.request(route, {'worldview': memory}, method='PATCH')
+        self.request(route, {'worldview': '旧草稿', 'previous_worldview': ''}, 409, method='PATCH')
+        for value in (False, '超' * 12001, '坏\x00值'):
+            self.request(route, {'worldview': value}, 400, method='PATCH')
+        server.initialize(self.path)
+        self.assertEqual(knowledge.overview(self.db, self.project)['worldview'], memory)
+        self.assertEqual(knowledge.overview(self.db, self.other)['worldview'], '')
+        with urlopen(self.url + route + '/export') as response:
+            package = response.read()
+        with self.db:
+            clone = exchange.receive(self.db, io.BytesIO(package), len(package), True)
+        self.assertEqual(clone['worldview'], memory)
+        self.assertNotIn(memory, str(self.download(route + '/skill/export')))
+        snapshot = self.download(route + '/skill/export?knowledge=1')
+        info = next(json.loads(v) for k, v in snapshot.items() if k.endswith('/project.json'))
+        self.assertEqual(info['worldview'], memory)
+        self.request(route + '/archive', {})
+        self.request(route, {'worldview': ''}, 409, method='PATCH')
+        self.request(route + '/worldview/extract', {}, 409)
+        self.assertEqual(self.request(route)['worldview'], memory)
+        self.assertFalse(self.upstream.calls)
+
+    def test_worldview_scans_all_live_articles_and_previews_before_save(self):
+        project = f'/projects/{self.project}'
+        route = project + '/worldview/extract'
+        self.request(f'/projects/{self.other}/worldview/extract', {}, 422)
+
+        def article(name, kind, order, **fields):
+            return self.request(project + '/stories', dict(name=name, kind=kind, sort_order=order, **fields))['id']
+
+        removed = article('已删除', 'chapter', 1, content='废稿')
+        self.request(project + '/stories/' + removed, method='DELETE')
+        article('空白', 'event', 2)
+        article('开篇', 'chapter', -1, content='银月照海' + '风' * 3500 + '海面结冰')
+        article('潮汐笔记', 'note', 3, summary='潮水退去')
+        self.request(f'/projects/{self.other}/stories', {'name': '他乡', 'kind': 'chapter', 'content': '严冬'})
+        self.request(route, {'story_ids': [self.story]}, 400)
+        self.request(route, {'content': '伪造正文'}, 400)
+        self.request(project, {'worldview': '海上长夜'}, method='PATCH')
+        self.request(route, {}, 409)
+        self.assertFalse(self.upstream.calls)
+        self.configure('responses')
+        self.request('/ai-settings', {'context_window': 2048}, method='PATCH')
+        self.upstream.reply = '双月潮汐'
+        result = self.request(route, {})
+        self.assertEqual(result['worldview'], self.upstream.reply)
+        self.assertEqual(result['article_count'], 3)
+        calls = [data['input'] for _, data in self.upstream.calls]
+        self.assertGreater(len(calls), 1)
+        self.assertEqual(result['calls'], len(calls))
+        self.assertIn('银月照海', calls[0])
+        self.assertIn('潮水退去', calls[-1])
+        # Reassemble every chunk to catch gaps or truncation, including the existing event.
+        source = ''.join(data.split('文章资料：\n', 1)[1] for data in calls)
+        self.assertEqual(source, '《开篇》\n银月照海' + '风' * 3500 + '海面结冰\n\n《出港》\n'
+                         + '海' * 8000 + '红帆靠岸\n\n《潮汐笔记》\n潮水退去')
+        self.assertTrue(all('海上长夜' in data for data in calls))
+        self.assertTrue(all('双月潮汐' in data for data in calls[1:]))
+        for hidden in ('私密信息', '废稿', '严冬', '空白'):
+            self.assertNotIn(hidden, ''.join(calls))
+        self.assertEqual(self.request(project)['worldview'], '海上长夜')
+        self.upstream.code = 500
+        self.request(route, {}, 503)
+        self.assertEqual(self.request(project)['worldview'], '海上长夜')
+
+    def test_worldview_in_project_calls_and_clearing(self):
+        project = f'/projects/{self.project}'
+        memory = '星潮没有重力'
+        self.request(project, {'worldview': memory, 'diff_ai_enabled': True}, method='PATCH')
+        self.request(f'/projects/{self.other}', {'worldview': '异界规则'}, method='PATCH')
+        for fmt in ('chat', 'responses'):
+            self.configure(fmt)
+            self.request(self.route, {'message': '潮汐'})
+            self.request(self.route, {'mode': 'write', 'message': '继续'})
+            self.request(project + '/stories/summary', {'content': '潮水涨起'})
+            self.request(project + '/illustration-prompt', {'prompt': '海浪'})
+            body = {'messages': [{'role': 'user', 'content': '海浪'}]} if fmt == 'chat' else {'input': '海浪'}
+            self.request('/canvas-agent?owner=project&ownerId=' + self.project,
+                         {'model': 'local-test', **body}, headers={'X-Archive-Agent-Format': fmt})
+        self.request('/image-settings', {'base_url': self.base, 'model': 'local-image', 'format': 'openai'}, method='PATCH')
+        self.request('/canvas-image?owner=project&ownerId=' + self.project, {'model': 'local-image', 'prompt': '飞鱼'})
+        self.request(project + '/illustrations', {'story': self.story, 'prompt': '飞鱼'})
+        story = project + '/stories/' + self.story
+        self.request(story, {'revision': 1, 'summary': '新摘要'}, method='PATCH')
+        self.request(story + '/diff-summary', {'from_revision': 1, 'to_revision': 2})
+        self.upstream.reply = '[]'
+        self.request(story + '/locations', {'revision': 2})
+        self.request(project + '/timeline/analyze', {'story_id': self.story})
+        self.request(project, {'ai_mode': 'openai'}, method='PATCH')
+        self.request(project + '/characters/' + self.char + '/analyze', {})
+        self.upstream.reply = '{"relationships":[]}'
+        with ai_config.for_database(self.path):
+            self.assertTrue(relations.worker_once(lambda: server.connect(self.path)))
+        self.assertEqual(len(self.upstream.calls), 16)
+        for _, data in self.upstream.calls:
+            self.assertIn(memory, str(data))
+            self.assertNotIn('异界规则', str(data))
+            self.assertNotIn('私密信息', str(data))
+        self.request(project, {'worldview': ''}, method='PATCH')
+        self.request(self.route, {'message': '潮汐'})
+        self.assertNotIn(memory, str(self.upstream.calls[-1]))
+
+    def test_worldview_group_scope(self):
+        self.configure('chat')
+        self.request(f'/projects/{self.project}', {'worldview': '本作设定'}, method='PATCH')
+        self.request(f'/projects/{self.other}', {'worldview': '另作设定'}, method='PATCH')
+        third = self.request('/projects', {'name': '第三部', 'worldview': '未选设定'})['id']
+        group = self.request('/groups', {'name': '三部曲', 'projects': [self.project, self.other, third]})['id']
+        route = '/groups/' + group
+        self.request(route + '/analyze', {'sources': [{'project_id': self.project, 'kind': 'stories', 'id': self.story}]})
+        self.assertNotIn('另作设定', str(self.upstream.calls[-1]))
+        self.upstream.reply = '{"appears":false,"summary":"未出现"}'
+        self.request(route + '/analyze-appearance', {'source_project_id': self.other, 'story_project_id': self.project,
+                                                   'character_id': self.foreign, 'story_id': self.story})
+        self.upstream.reply = '{"relationships":[]}'
+        self.request(route + '/relationships/analyze', {'characters': [self.char, self.foreign], 'mode': 'cloud'})
+        for index, (_, data) in enumerate(self.upstream.calls):
+            self.assertIn('本作设定', str(data))
+            self.assertNotIn('未选设定', str(data))
+            if index:
+                self.assertIn('另作设定', str(data))
+        self.request(route, {'projects': [self.project, self.other]}, method='PATCH')
+        background = self.request('/canvas-worldview?owner=group&ownerId=' + group)['background']
+        self.assertIn('本作设定', background)
+        self.assertIn('另作设定', background)
+        self.assertNotIn('未选设定', background)
+        self.assertFalse(self.request('/canvas-worldview')['background'])
 
     def test_skill_template_scope_and_revision(self):
         route = f'/projects/{self.project}/skill'
@@ -700,6 +833,7 @@ class ApiTests(Archive):
         self.request('/ai-settings', {'context_window': 4096, 'compress_at': 60}, method='PATCH')
         self.upstream.plan = '{"speaker":1,"guidance":"捡起罗盘"}'
         self.upstream.summary = '罗盘落在甲板上。'
+        self.request(f'/projects/{self.project}', {'worldview': '磁场倒转'}, method='PATCH')
         result = self.request(self.route, {'mode': 'simulate', 'autoplay': True, 'message': '突然停船',
             'character_ids': [self.char], 'history': [{'role': 'user', 'content': '出发'},
                                                     {'role': 'assistant', 'content': '海' * 1800}]})
@@ -707,6 +841,8 @@ class ApiTests(Archive):
         self.assertEqual(result['context']['summary'], self.upstream.summary)
         summary, director, actor = [req['messages'] for _, req in self.upstream.calls]
         self.assertNotIn('突然停船', str(summary))
+        for messages in (summary, director, actor):
+            self.assertIn('磁场倒转', str(messages))
         for messages in (director, actor):
             payload = json.loads(messages[-1]['content'])
             self.assertEqual(payload['summary'], self.upstream.summary)

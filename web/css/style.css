@@ -1088,6 +1088,19 @@ relationship-canvas details .actions { margin-top: 8px; }
 .skill-panel #skill-scope { margin-top: 6px; }
 .skill-editor { overflow-wrap: anywhere; }
 .skill-editor textarea { width: 100%; background: var(--panel); font-weight: 400; line-height: 1.6; }
+.worldview-layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(285px, 1fr); gap: 18px; align-items: start; }
+.worldview-layout .panel { min-width: 0; overflow-wrap: anywhere; }
+.worldview-layout .muted { font-size: 14px; }
+.worldview-editor textarea { display: block; width: 100%; min-height: clamp(290px, 46vh, 640px); padding: 16px; background: var(--panel); line-height: 1.85; }
+.worldview-editor .bar { flex-wrap: wrap; font-size: 14px; color: var(--muted); }
+.worldview-editor .muted:last-child, #worldview-progress:not(:empty) { margin: 14px 0 0; }
+#worldview-progress:empty { display: none; }
+#worldview-preview { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
+#worldview-preview .prose { max-height: 40vh; overflow: auto; }
+#worldview-preview .actions { margin-bottom: 8px; }
+@media (max-width: 960px) {
+  .worldview-layout { grid-template-columns: minmax(0, 1fr); }
+}
 .acknowledgment-links { margin: 0; padding: 0; list-style: none; }
 .acknowledgment-links a { display: inline-block; }
 .settings-group :is(button, a.button, select) { min-height: 44px; }

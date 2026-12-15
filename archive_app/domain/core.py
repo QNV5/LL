@@ -39,6 +39,7 @@ ENUMS = {
     "story_status": {"active", "exited", "unknown"},
     "kind": {"chapter", "event", "note"},
 }
+WORLDVIEW_LIMIT = 12000
 LONG_FIELDS = {"description", "appearance", "personality", "abilities", "background", "arc", "plot", "notes", "summary", "content"}
 
 
@@ -56,6 +57,8 @@ def init(db):
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
         );
     """)
+    if 'worldview' not in {row[1] for row in db.execute('PRAGMA table_info(projects)')}:
+        db.execute("ALTER TABLE projects ADD COLUMN worldview TEXT NOT NULL DEFAULT ''")
     if 'diff_ai_enabled' not in {row[1] for row in db.execute('PRAGMA table_info(projects)')}:
         db.execute('ALTER TABLE projects ADD COLUMN diff_ai_enabled INTEGER NOT NULL DEFAULT 0 CHECK(diff_ai_enabled IN (0,1))')
     if 'custom_options' not in {row[1] for row in db.execute('PRAGMA table_info(projects)')}:
@@ -142,7 +145,9 @@ def _fields(body, defaults, custom=None):
         if key not in body:
             continue
         value = body[key]
-        if isinstance(default, list):
+        if key == 'worldview':
+            value = _text(value, '世界观', WORLDVIEW_LIMIT)
+        elif isinstance(default, list):
             value = _list(value, key)
         elif type(default) is bool:
             if type(value) is not bool:
@@ -371,7 +376,7 @@ def _trash(db,p):
 
 
 def _projects(db, method, parts, body):
-    defaults={'name':'','type':'其他','description':'','ai_mode':'offline','archived':False,'diff_ai_enabled':False}
+    defaults={'name':'','type':'其他','description':'','worldview':'','ai_mode':'offline','archived':False,'diff_ai_enabled':False}
     if len(parts)==1:
         if method=='GET':
             return _project_list(db, body.get('trash') in ('1','true',True))
@@ -406,6 +411,8 @@ def _projects(db, method, parts, body):
         changes=_fields(body,defaults)
         if row['archived'] and changes!={'archived':False}:
             raise Error(409,'请先取消项目归档')
+        if 'worldview' in changes and body.get('previous_worldview', row['worldview']) != row['worldview']:
+            raise Error(409, '世界观已在其他页面更新，请先复制当前草稿，再刷新核对')
         if changes:
             _update(db,'projects',{**changes,'updated_at':now()},'id=?',(p,))
         return get_project(db,p)
