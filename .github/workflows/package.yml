@@ -54,3 +54,73 @@ jobs:
           name: LL-windows-x64
           path: dist/RoleArchive.exe
           if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [source, desktop]
+    if: ${{ !cancelled() && (needs.source.result == 'success' || needs.desktop.result == 'success') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ needs.source.result == 'success' && 'LL-source' || 'LL-windows-x64' }}
+          path: release-assets
+
+      - name: Publish version and package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $release = (Get-Content -LiteralPath web/releases.json -Raw -Encoding UTF8 | ConvertFrom-Json -NoEnumerate)[0]
+          $version = $release.version
+          if ($version -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
+            throw 'The first entry in web/releases.json must have a version in major.minor.patch format.'
+          }
+
+          $tag = "v$version"
+          $title = "莲怜档案 v$version"
+          $package = 'LL-source.zip'
+          $asset = "LianLianArchive-$version-source.zip"
+          $latest = @()
+          if ($env:GITHUB_REF_NAME -eq 'desktop') {
+            $tag = "desktop-v$version"
+            $title = "莲怜档案 Windows x64 v$version"
+            $package = 'RoleArchive.exe'
+            $asset = "LianLianArchive-$version-windows-x64.exe"
+            $latest = @('--latest=false')
+          }
+
+          $packagePath = Join-Path release-assets $package
+          $assetPath = Join-Path release-assets $asset
+          Move-Item -LiteralPath $packagePath -Destination $assetPath
+          $notesPath = Join-Path $env:RUNNER_TEMP 'll-release-notes.md'
+          $release.notes | ForEach-Object { "- $_" } | Set-Content -LiteralPath $notesPath -Encoding UTF8
+
+          $releaseJson = gh release view $tag --json isDraft,targetCommitish,assets 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $existing = $releaseJson | ConvertFrom-Json
+            $hasAsset = $asset -cin $existing.assets.name
+            if (-not $existing.isDraft) {
+              if (-not $hasAsset) { throw "Published release $tag is missing $asset." }
+              Write-Output "Release $tag already contains $asset."
+              exit 0
+            }
+            if ($existing.targetCommitish -ne $env:GITHUB_SHA) {
+              throw "Release draft $tag targets a different commit."
+            }
+            if (-not $hasAsset) {
+              gh release upload $tag $assetPath
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            gh release edit $tag --draft=false @latest
+            exit $LASTEXITCODE
+          }
+
+          gh release create $tag $assetPath --target $env:GITHUB_SHA --title $title --notes-file $notesPath @latest
+          exit $LASTEXITCODE
