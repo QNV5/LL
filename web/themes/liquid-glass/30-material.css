@@ -12,11 +12,20 @@
   --liquid-rim: rgb(255 255 255 / 85%);
   --liquid-shadow: 0 12px 32px rgb(37 63 99 / 13%), inset 0 1px 0 var(--liquid-rim);
   --liquid-glint: rgb(255 255 255 / 80%);
-  --liquid-control-border: #aebdd1;
+  --liquid-control-radius: 12px;
+  --liquid-control-border: #9aabc3;
+  --liquid-control-border-hover: #637f9e;
   --liquid-control-hover: rgb(40 76 120 / 10%);
+  --liquid-control-highlight: rgb(255 255 255 / 78%);
+  --liquid-button: #f0f5fd;
+  --liquid-button-hover: #e5eefc;
+  --liquid-pressed: #d9e7fa;
+  --liquid-field: #fff;
+  --liquid-danger-hover: #fae9e8;
   --liquid-selected: rgb(255 255 255 / 83%);
   --liquid-sunken: #e9eff8;
   --liquid-accent-fill: #185cc5;
+  --liquid-accent-hover: #124da9;
   --custom-background-overlay: rgb(237 243 253 / 56%);
   --liquid-wallpaper: radial-gradient(ellipse at 12% 6%, #c0d8fb, transparent 53%),
     radial-gradient(ellipse at 94% 34%, #c2e5e3, transparent 53%),
@@ -36,11 +45,19 @@
     --liquid-rim: rgb(206 225 255 / 24%);
     --liquid-shadow: 0 12px 36px rgb(0 0 0 / 36%), inset 0 1px 0 var(--liquid-rim);
     --liquid-glint: rgb(185 214 255 / 22%);
-    --liquid-control-border: #647791;
+    --liquid-control-border: #687d97;
+    --liquid-control-border-hover: #96b0d0;
     --liquid-control-hover: rgb(206 225 255 / 13%);
+    --liquid-control-highlight: rgb(206 225 255 / 12%);
+    --liquid-button: #293b53;
+    --liquid-button-hover: #334966;
+    --liquid-pressed: #405a7c;
+    --liquid-field: #151f2f;
+    --liquid-danger-hover: #4a2933;
     --liquid-selected: rgb(172 201 247 / 20%);
     --liquid-sunken: #243249;
     --liquid-accent-fill: #1959b5;
+    --liquid-accent-hover: #2366c5;
     --custom-background-overlay: rgb(11 19 33 / 80%);
     --liquid-wallpaper: radial-gradient(ellipse at 10% 0%, #2a426b, transparent 56%),
       radial-gradient(ellipse at 98% 48%, #18414a, transparent 53%),
@@ -112,7 +129,7 @@ body::before {
 }
 .primary:hover, .site-head #project-add:hover {
   border-color: transparent;
-  background-color: var(--liquid-accent-fill);
+  background-color: var(--liquid-accent-hover);
   color: #fff;
   box-shadow: inset 0 1px rgb(255 255 255 / 32%), 0 4px 12px rgb(14 68 153 / 32%);
 }
@@ -154,6 +171,17 @@ body::before {
     width 260ms cubic-bezier(.22,.74,.24,1), height 260ms cubic-bezier(.22,.74,.24,1);
 }
 #side[data-liquid-selection] .nav-btn.active { background: transparent; box-shadow: none; }
+
+:is(button, .button, input, select, textarea):disabled,
+.site-head #project-add:disabled {
+  color: var(--muted);
+  background-color: var(--liquid-sunken);
+  border-color: var(--line);
+  box-shadow: none;
+  opacity: .7;
+  cursor: default;
+}
+:is(.primary, .site-head #project-add):disabled { background-image: none; }
 
 /* Only the controls that act as glass respond to the pointer and press. */
 :is(.site-head button, .site-head .button, .nav-toggle, .nav-btn, .primary):not(:disabled) {

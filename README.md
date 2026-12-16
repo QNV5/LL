@@ -207,4 +207,4 @@ python3 linux_service.py status
 
 主题开发者与 AI 可直接参考 [主题开发指南](docs/主题开发指南.md)，按目录与模板制作主题，无需先阅读业务源码。
 
-新增「液态玻璃」主题，提供透明材质、悬浮导航、边缘高光和系统明暗适配。支持在外观设置中预览并应用自定义背景图片（PNG/JPEG/WebP/GIF，最大 4 MiB），也可移除图片恢复主题背景。主题通过 `theme.json` 的 `allow_custom_background` 声明是否开放背景修改；根配置 `allow_theme_changes: false` 可锁定主题与背景修改。侧边栏隐藏滚动条并保留正常滚动。主题参数、浏览器效果边界和使用说明见 [液态玻璃主题](web/themes/liquid-glass/README.md)。
+新增「玻璃态」主题，提供透明材质、悬浮导航、边缘高光和系统明暗适配。支持在外观设置中预览并应用自定义背景图片（PNG/JPEG/WebP/GIF，最大 4 MiB），也可移除图片恢复主题背景。主题通过 `theme.json` 的 `allow_custom_background` 声明是否开放背景修改；根配置 `allow_theme_changes: false` 可锁定主题与背景修改。侧边栏隐藏滚动条并保留正常滚动。主题参数、浏览器效果边界和使用说明见 [玻璃态主题](web/themes/liquid-glass/README.md)。

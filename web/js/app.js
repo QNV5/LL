@@ -1432,7 +1432,7 @@ async function aiSettingsPanel() {
       ${image ? btn('配置生图接口', 'image-settings') : ''}</div></section>`;
 }
 
-const themeLabel = name => ({default: '基础样式', 'cathedral-glass': '暮光回廊', apple: 'Apple', 'liquid-glass': '液态玻璃'})[name] || name;
+const themeLabel = name => ({default: '基础样式', 'cathedral-glass': '暮光回廊', apple: 'Apple', 'liquid-glass': '玻璃态'})[name] || name;
 async function appearancePanel() {
   const config = await api('/theme').catch(() => null);
   if (!config) return '<section class="panel"><h2>外观</h2><p>暂时无法读取主题，请刷新后重试。</p></section>';

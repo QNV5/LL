@@ -12,13 +12,6 @@
   --panel-radius: 16px;
   --red: #a92620;
 
-  --liquid-control-border: #7a8493;
-  --liquid-control-radius: 8px;
-  --liquid-sunken: #edf0f4;
-  --liquid-selected: #dbeaff;
-  --liquid-on-accent: #fff;
-  --liquid-action: var(--accent);
-  --liquid-action-hover: var(--accent-hover);
   --liquid-card-shadow: 0 2px 8px rgb(24 37 60 / 5%);
   --liquid-raised-shadow: 0 12px 32px rgb(24 37 60 / 16%);
   --liquid-scrim: rgb(20 29 45 / 32%);
@@ -45,11 +38,6 @@
     --focus: #8ac2ff;
     --red: #ffaaa4;
 
-    --liquid-control-border: #777a86;
-    --liquid-sunken: #202023;
-    --liquid-selected: #304b6b;
-    --liquid-action: #155ab3;
-    --liquid-action-hover: #1a63be;
     --liquid-card-shadow: 0 2px 8px rgb(0 0 0 / 18%);
     --liquid-raised-shadow: 0 12px 32px rgb(0 0 0 / 45%);
     --liquid-scrim: rgb(0 0 0 / 60%);

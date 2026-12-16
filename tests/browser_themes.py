@@ -155,6 +155,7 @@ def main():
                 page.locator('#theme-form button[type=submit]').click()
             page.locator('#theme-form').wait_for()
             assert page.locator('#theme-form select').input_value() == 'liquid-glass'
+            assert page.locator('#theme-form option:checked').inner_text() == '玻璃态'
             assert page.request.get(base + '/api/theme').json()['has_background']
             css = page.request.get(base + '/api/theme/background.css')
             assert css.ok and PNG in css.text() and css.headers['cache-control'] == 'no-store'

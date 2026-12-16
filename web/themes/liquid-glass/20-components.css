@@ -9,24 +9,79 @@ h2 { font-weight: 650; }
 
 .nav-section h2 { font-weight: 650; }
 
-:is(button, .button) {
-  border-radius: var(--liquid-control-radius);
+/* Standalone actions use a capsule. Toolbars and segmented controls share a single surface. */
+:is(button, .button):where(:not(.nav-btn, .title-btn, .text-btn, .link-btn)) {
+  border-radius: 999px;
   border-color: var(--liquid-control-border);
+  background-color: var(--liquid-button);
+  color: var(--ink);
+  box-shadow: inset 0 1px var(--liquid-control-highlight);
   transition: background-color var(--liquid-motion), border-color var(--liquid-motion);
 }
-:is(button, .button):where(:not(.primary, .nav-btn, .text-btn, .title-btn, :disabled)):hover {
-  background: var(--pale);
-  border-color: var(--accent);
+:is(button, .button):where(:not(.primary, .nav-btn, .title-btn, .text-btn, .link-btn)):hover {
+  background-color: var(--liquid-button-hover);
+  border-color: var(--liquid-control-border-hover);
 }
-.brand-icon, .primary { background: var(--liquid-action); color: var(--liquid-on-accent); }
-.primary { border-color: var(--accent); }
-.primary:hover { background: var(--liquid-action-hover); border-color: var(--accent-hover); color: var(--liquid-on-accent); }
-:is(button, .button).danger:not(.primary) { color: var(--red); }
-:is(button, .button):disabled { opacity: 1; color: var(--muted); background: var(--liquid-sunken); border-color: var(--line); }
+:is(button, .button):where(:not(.primary, .nav-btn, .title-btn, .text-btn, .link-btn)):active {
+  background-color: var(--liquid-pressed);
+}
+:is(button, .button).danger { color: var(--red); }
+:is(button, .button).danger:where(:not(.primary, :disabled)):hover {
+  background-color: var(--liquid-danger-hover);
+  border-color: var(--red);
+}
+.brand-icon { background: var(--liquid-accent-fill); color: #fff; }
 
-:is(input, select, textarea) { background-color: var(--panel); border-color: var(--liquid-control-border); border-radius: var(--liquid-control-radius); }
-:is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+/* Field surfaces leave the native selection, validation and input behavior in place. */
+:is(input:where(:not([type=checkbox], [type=radio], [type=range], [type=color],
+  [type=hidden], [type=button], [type=submit], [type=reset], [type=image])),
+  select, textarea:where(:not(ll-rich-editor textarea)), .searchable-select-trigger) {
+  background-color: var(--liquid-field);
+  border-color: var(--liquid-control-border);
+  border-radius: var(--liquid-control-radius);
+  color: var(--ink);
+  transition: background-color var(--liquid-motion), border-color var(--liquid-motion);
+}
+:is(input:where(:not([type=checkbox], [type=radio], [type=range], [type=color])),
+  select, textarea:where(:not(ll-rich-editor textarea)), .searchable-select-trigger):enabled:hover {
+  border-color: var(--liquid-control-border-hover);
+}
+:is(input, textarea)::placeholder { color: var(--muted); opacity: .9; }
+:is(input[type=checkbox], input[type=radio], input[type=range]) { accent-color: var(--accent); }
+:is(input[type=checkbox], input[type=radio]):enabled { cursor: pointer; }
+input[type=file] { padding: 4px; }
+input[type=file]::file-selector-button {
+  margin-inline-end: 8px;
+  padding: 6px 11px;
+  border: 1px solid var(--liquid-control-border);
+  border-radius: 999px;
+  background-color: var(--liquid-button);
+  color: var(--ink);
+  font: inherit;
+}
+input[type=file]:enabled:hover::file-selector-button {
+  cursor: pointer;
+  background-color: var(--liquid-button-hover);
+}
+.searchable-select-trigger:has(+ .searchable-select-popup:popover-open) { border-color: var(--focus); }
+.searchable-select-popup {
+  border: 1px solid var(--liquid-control-border);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: var(--liquid-raised-shadow);
+}
+.searchable-select-results button {
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+}
+.searchable-select-results button + button { border-top: 0; }
+
+:is(input, select, textarea, .searchable-select-trigger)[aria-invalid="true"] {
+  border-color: var(--red);
+}
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.searchable-select-results button:focus-visible { outline-offset: -2px; }
 .tile :focus-visible { outline-offset: -2px; }
 
 :is(.panel, .tile, .row, .media-detail-stage, #filters) { box-shadow: var(--liquid-card-shadow); }
@@ -40,9 +95,30 @@ h2 { font-weight: 650; }
 .empty { background: transparent; border-color: var(--liquid-control-border); }
 :is(.hint, .readonly) { background: var(--liquid-sunken); border-left: 0; border-radius: var(--liquid-control-radius); }
 
-.tabs button, .character-tabs button { border-radius: var(--liquid-control-radius); }
-.tabs .selected { background: var(--pale); color: var(--accent-hover); font-weight: 700; box-shadow: inset 0 -2px var(--accent); }
-.tabs .selected:hover { background: var(--liquid-selected); }
+.tabs {
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--liquid-sunken);
+}
+.tabs button, .rich-tools button {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+}
+.tabs button:hover, .rich-tools button:enabled:hover { background: var(--liquid-control-hover); }
+.tabs button.selected, .tabs button.selected:hover,
+.rich-tools button[aria-pressed="true"], .rich-tools button[aria-pressed="true"]:hover {
+  background: var(--liquid-button);
+  border-color: var(--liquid-control-border);
+  color: var(--accent-hover);
+  box-shadow: inset 0 1px var(--liquid-control-highlight);
+}
+ll-rich-editor { border-radius: var(--liquid-control-radius); border-color: var(--liquid-control-border); }
+.rich-tools { background: var(--liquid-sunken); }
+.rich-tools select { border-radius: 999px; }
 .world-events > li::before { box-shadow: 0 0 0 3px var(--paper); }
 
 dialog, #project-editor { border-radius: var(--panel-radius); box-shadow: var(--liquid-raised-shadow); }
@@ -57,9 +133,15 @@ dialog::backdrop { background: var(--liquid-scrim); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(button, .button) { transition: none; }
+  :is(button, .button, input, textarea, select) { transition: none; }
 }
 @media (forced-colors: active) {
-  .nav-btn.active, .tabs .selected { outline: 1px solid Highlight; outline-offset: -1px; }
-  .nav-btn.active:focus-visible, .tabs .selected:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  :is(.nav-btn.active, .tabs .selected, .rich-tools button[aria-pressed="true"]) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  :is(.nav-btn.active, .tabs .selected, .rich-tools button[aria-pressed="true"]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
