@@ -1,4 +1,5 @@
 import { archiveImageGroup, archiveTextGroup } from "../archive-channel-ids";
+import { archiveBackground, scopedEndpoint } from "../archive-worldview";
 import { getArchiveAgentModel, runArchiveAgent } from "../archive-agent";
 import { network } from "@workbench/services/network/runtime";
 import { executeModel } from "@infinite-canvas/model-runtime/execute";
@@ -58,8 +59,9 @@ export function createBrowserModels(): ModelAdapter {
         async generateImages({ call, images, ...request }, options) {
             if (call.groupId === archiveImageGroup) {
                 const signal = options?.signal;
+                const endpoint = scopedEndpoint("/api/canvas-image");
                 const sources = await readReferences(images.map(media => ({ media, kind: "image" as const })), signal);
-                const response = await fetch("/api/canvas-image", {
+                const response = await fetch(endpoint, {
                     method: "POST", headers: { "Content-Type": "application/json" }, signal,
                     body: JSON.stringify({ model: call.model, prompt: request.prompt, images: sources,
                         count: request.options.count, size: request.options.size, quality: request.options.quality }),
@@ -72,6 +74,7 @@ export function createBrowserModels(): ModelAdapter {
                 }
                 return response.json();
             }
+            request.prompt = await archiveBackground(options?.signal) + request.prompt;
             return executeModel({ ...browserRun(call, options), ...request, action: "image", inputs: async (signal) => ({
                 images: await readReferences(images.map((media) => ({ media, kind: "image" as const })), signal),
             }) }, createBrowserScriptHost(options?.signal));
@@ -93,6 +96,15 @@ export function createBrowserModels(): ModelAdapter {
                 });
                 return result.text;
             }
+            const background = await archiveBackground(signal);
+            if (background) {
+                const first = messages.findIndex(message => message.role === "user");
+                if (first === -1) messages = [...messages, { role: "user", content: background }];
+                else messages = messages.map((message, index) => index !== first ? message : {
+                    ...message, content: typeof message.content === "string" ? background + message.content
+                        : [{ type: "text", text: background }, ...message.content],
+                });
+            }
             return executeModel({ ...browserRun(call, { signal }), action: "text", onDelta: (text) => onEvent({ type: "text", text }), inputs: async (signal) => {
                 const images = await readReferences(messages.flatMap((message) => typeof message.content === "string" ? [] : message.content.flatMap((part) => part.type === "image_url" ? [{ media: part.image_url, kind: "image" as const }] : [])), signal);
                 let index = 0;
@@ -100,9 +112,12 @@ export function createBrowserModels(): ModelAdapter {
             } }, createBrowserScriptHost(signal));
         },
         async generateAudio({ call, ...request }, options) {
+            const background = await archiveBackground(options?.signal);
+            request.options = { ...request.options, instructions: background + request.options.instructions };
             return executeModel({ ...browserRun(call, options), ...request, action: "audio" }, createBrowserScriptHost(options?.signal));
         },
         async createVideoTask({ call, images, videos, audios, ...request }, options) {
+            request.prompt = await archiveBackground(options?.signal) + request.prompt;
             const temporaryUrls = new Map<string, Blob>();
             try {
                 const submission = await executeModel({ ...browserRun(call, options), ...request, action: "video", inputs: async (signal) => {

@@ -94,11 +94,16 @@ type ImagePreviewRecord = { nodeId: string; title: string; url?: string; close: 
 const CONNECTION_HANDLE_HIT_RADIUS = 40;
 const CONNECTION_NODE_HIT_PADDING = 32;
 
+import { useOwnerInfo } from "./use-owner-info";
+import { ArchivedCanvas } from "./archived-canvas";
+
 export default function CanvasPage() {
     const { id: projectId = "" } = useParams<{ id: string }>();
     const navigate = useNavigate();
     const search = useLocation().search;
     const owner = useCanvasStore(state => state.projects.find(project => project.id === projectId)?.archiveOwner);
+    const info = useOwnerInfo(owner);
+    const locked = Boolean(owner && (!info?.name || info.archived));
     const params = new URLSearchParams(search);
     const requestedOwner = readArchiveOwner(params);
     const scopeMismatch = ownerKey(requestedOwner) !== ownerKey(owner);
@@ -115,6 +120,7 @@ export default function CanvasPage() {
         const project = useCanvasStore.getState().openProject(projectId);
         if (invalidScope || !project || (scopeMismatch && requestedOwner)) { navigate(listPath, { replace: true }); return; }
         if (scopeMismatch) { navigate(canvasOwnerPath(project.archiveOwner, projectId), { replace: true }); return; }
+        if (locked) return;
         const nodes = resetInterruptedGeneration(project.nodes, projectId, Boolean(models.tasks));
         const restored = { ...project, nodes };
         if (nodes.some((node, i) => node !== project.nodes[i])) useCanvasStore.getState().updateProject(projectId, { nodes });
@@ -124,7 +130,13 @@ export default function CanvasPage() {
         });
         setOpened({ project: restored, session, reloadVersion });
         return () => { unsubscribe(); void session.close().catch((error) => console.error("画布退出保存失败", error)); };
-    }, [deletionStatus, exists, hydrated, invalidScope, listPath, navigate, projectId, reloadVersion, scopeMismatch]);
+    }, [locked, deletionStatus, exists, hydrated, invalidScope, listPath, navigate, projectId, reloadVersion, scopeMismatch]);
+    if (locked) {
+        if (!info?.name) return <p role="status">{info ? "画布归属不可用" : "正在读取归属…"}</p>;
+        const project = useCanvasStore.getState().openProject(projectId);
+        if (project && !scopeMismatch && !invalidScope) return <ArchivedCanvas project={project} back={() => navigate(listPath)} />;
+        return <CanvasRefreshShell />;
+    }
     if (deletionStatus) return (
         <main className="flex h-full flex-col items-center justify-center gap-4 bg-background text-foreground">
             <p role="status">{deletionStatus === "pending" ? "正在删除画布…" : "画布尚未删除完成，请重试。"}</p>

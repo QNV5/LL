@@ -145,7 +145,8 @@ def receive(db, stream, size, commit):
                 members = _members(bundle, manifest, Path(directory))
                 if not commit:
                     return {'name': name, 'works': len(members), 'appearances': len(manifest['appearances']),
-                            'reports': len(manifest['reports']), 'relations': len(manifest['relations'])}
+                            'reports': len(manifest['reports']), 'relations': len(manifest['relations']),
+                            'canvases':[doc['title'] for doc in manifest.get('canvases',[])]}
                 db.execute('BEGIN IMMEDIATE')
                 projects, chars, stories = {}, {}, {}
                 for original, path, member in members:
@@ -161,6 +162,9 @@ def receive(db, stream, size, commit):
                 })['id']
                 _copy_group_records(db, group, manifest, projects, chars, stories)
                 canvas_storage.import_project_canvases(db, group, manifest, bundle, owner='group')
-                return {'id': group, 'name': name}
+                count=db.execute("""SELECT count(*) FROM canvas_storage WHERE collection='projects'
+                    AND owner='group' AND project_id=? AND content IS NOT NULL""",(group,)).fetchone()[0]
+                if count!=len(manifest.get('canvases',[])): raise Error(422,'组内画布数量不符')
+                return {'id': group, 'name': name,'counts':{'canvases':count,'works':len(projects)}}
     except (AttributeError, KeyError, TypeError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
         raise Error(422, '项目组资料包无效或损坏') from exc

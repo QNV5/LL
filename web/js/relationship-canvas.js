@@ -155,7 +155,8 @@ class RelationshipCanvas extends HTMLElement {
           const path = new Path2D();
           path.moveTo(a.x, a.y);
           path.quadraticCurveTo(controlX, controlY, b.x, b.y);
-          ctx.strokeStyle=edge===selected?color('selected', '#a44921'):color('edge', '#658677'); ctx.lineWidth=edge===selected?3.5:2.5; ctx.stroke(path);
+          ctx.setLineDash(edge.pending?[7,5]:[]);
+          ctx.strokeStyle=edge===selected?color('selected', '#a44921'):color('edge', '#658677'); ctx.lineWidth=edge===selected?3.5:2.5; ctx.stroke(path); ctx.setLineDash([]);
           if (!edge.symmetric) {
             const angle=Math.atan2(b.y - controlY, b.x - controlX);
             ctx.save(); ctx.translate(b.x-19*Math.cos(angle),b.y-19*Math.sin(angle)); ctx.rotate(angle);

@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 from contextlib import contextmanager
 
-from archive_app.domain import core
+from archive_app.domain import core, organizer
 from archive_app.storage import canvas_storage, media
 from archive_app.domain import timeline
 from archive_app.domain import relations
@@ -28,16 +28,17 @@ def export_project(db, project_id):
     if not db.in_transaction:
         db.execute('BEGIN')
     project = core.get_project(db, project_id)
-    manifest = {'schema_version': 1, 'project': {k: project[k] for k in ('name', 'description', 'type', 'custom_options')}}
+    manifest = {'schema_version': 1, 'project': {k: project[k] for k in ('name', 'description', 'type', 'worldview', 'custom_options', 'symmetric_types', 'cover_asset_id')}}
+    manifest['fields'] = organizer.listing(db,project_id,'field')
     for table, fields in core.FIELDS.items():
         records = []
         for row in db.execute(f'SELECT id FROM {table} WHERE project_id=? AND deleted_at IS NULL', (project_id,)):
             item = core._with_links(db, table, core.entity(db, table, project_id, row[0]))
-            records.append({k: item[k] for k in ('id', *fields, 'character_ids') if k in item and k != 'notes'})
+            records.append({k: item[k] for k in ('id', *fields, 'character_ids','participation') if k in item and k != 'notes'})
         manifest[table] = records
     manifest['relations'] = relations.handle(db,'GET',['projects',project_id,'relationships'],{})
     if not isinstance(manifest['relations'],list): raise Error(500,'无法导出关系')
-    manifest['relations']=[{k:r[k] for k in ('source_id','target_id','type','description','strength','temporal_status') if k in r} for r in manifest['relations']]
+    manifest['relations']=[{k:r[k] for k in ('source_id','target_id','type','description','strength','temporal_status','story_id') if k in r} for r in manifest['relations'] if not r.get('story_id') or any(s['id']==r['story_id'] for s in manifest['stories'])]
     manifest['timeline'] = timeline.listing(db,project_id)
     manifest['assets'] = []
     with tempfile.TemporaryFile() as output:
@@ -45,7 +46,7 @@ def export_project(db, project_id):
             written=set()
             for row in db.execute('SELECT a.*,f.hash FROM assets a JOIN asset_files f ON f.id=a.file_id WHERE a.project_id=? AND a.deleted_at IS NULL',(project_id,)):
                 asset=media.describe(db,row)
-                manifest['assets'].append({k:asset[k] for k in ('id','name','title','category','hash','size','character_ids','story_ids','outfit')})
+                manifest['assets'].append({k:asset[k] for k in ('id','name','title','category','hash','size','character_ids','story_ids','outfit','source','copyright','description','tags','character_links','story_links')})
                 if row['hash'] in written: continue
                 if output.tell()+row['size']>MAX_PACKAGE: raise Error(413,'分享包过大，请使用完整数据库备份')
                 with db.blobopen('asset_files','content',row['file_id'],readonly=True) as blob, bundle.open('files/'+row['hash'],'w') as target:
@@ -102,7 +103,10 @@ def _read_manifest(bundle):
     if allowed!=set(bundle.namelist()): raise Error(422,'数据包含未声明的文件')
     for row in [*m['stories'],*m['assets']]:
         if not set(row.get('character_ids',[])).issubset(ids): raise Error(422,'绑定角色缺失')
+    if m['project'].get('cover_asset_id') and m['project']['cover_asset_id'] not in asset_ids:
+        raise Error(422,'项目封面引用缺失')
     for row in m['relations']:
+        if row.get('story_id') and row['story_id'] not in story_ids: raise Error(422,'关系剧情缺失')
         if not {row['source_id'],row['target_id']}.issubset(ids): raise Error(422,'关系端点缺失')
     return m
 
@@ -119,7 +123,7 @@ def receive(db, stream, size, commit):
             with zipfile.ZipFile(temp) as bundle:
                 m=_read_manifest(bundle)
                 if not commit:
-                    return {'name':m['project']['name'],**{k:len(m[k]) for k in ('characters','stories','assets','relations')}}
+                    return {'name':m['project']['name'],**{k:len(m.get(k,[])) for k in ('characters','stories','assets','relations','timeline','canvases')}}
                 db.execute('BEGIN IMMEDIATE')
                 return import_project(db, m, bundle)[0]
     except (AttributeError,KeyError,TypeError,ValueError,zipfile.BadZipFile,NotImplementedError,RuntimeError) as exc:
@@ -127,18 +131,27 @@ def receive(db, stream, size, commit):
 
 
 def import_project(db, m, bundle):
-    project=core.handle(db,'POST',['projects'],{**{k:m['project'].get(k,'') for k in ('name','description','type')},'ai_mode':'off'})
+    project=core.handle(db,'POST',['projects'],{**{k:m['project'].get(k,'') for k in ('name','description','type','worldview')},'ai_mode':'off'})
     p=project['id']; ids={}; story_ids={}; asset_ids={}
     for category, entries in m['project'].get('custom_options', {}).items():
         for name in entries.values():
-            core.add_project_option(db, p, category, name)
+            core.add_project_option(db,p,category,name,'custom:'+name in m['project'].get('symmetric_types',[]))
+    for definition in m.get('fields',[]):
+        field_id=core._text(definition['id'],'字段编号',100,True)
+        config=organizer.validate(db,p,'field',definition['data'])
+        db.execute("INSERT INTO organizer VALUES(?,?,'field',?,?,1,?)",
+                   (p,field_id,core._text(definition['name'],'字段名',120,True),core._json(config),int(bool(definition.get('removed')))))
     for row in m['characters']:
         data={k:row[k] for k in core.CHAR if k in row and k not in ('notes','cover_asset_id')}
         ids[row['id']]=core.handle(db,'POST',['projects',p,'characters'],data)['id']
     for row in m['stories']:
-        data={k:row[k] for k in core.STORY if k in row}
+        data={k:row[k] for k in core.STORY if k in row and k!='fork_id'}
+        data['participation']={ids[cid]:value for cid,value in row.get('participation',{}).items()}
         data['character_ids']=[ids[i] for i in row.get('character_ids',[])]
         story_ids[row['id']] = core.handle(db,'POST',['projects',p,'stories'],data)['id']
+    for row in m['stories']:
+        if row.get('fork_id') in story_ids:
+            core._save(db,'stories',p,{'fork_id':story_ids[row['fork_id']],'revision':1},story_ids[row['id']])
     for event in m.get('timeline',[]):
         timeline.handle(db,'POST',['projects',p,'timeline'],{**event,
             'story_id': story_ids.get(event.get('story_id')),
@@ -151,12 +164,22 @@ def import_project(db, m, bundle):
         if actual!=row['hash']: raise Error(422,'媒体校验失败')
         media.set_stories(db,p,asset['id'],[story_ids[i] for i in row.get('story_ids',[])])
         media.set_links(db,p,asset['id'],[ids[i] for i in row['character_ids']])
+        media.metadata(db,p,asset['id'],{**row,
+            'story_links':{story_ids[i]:v for i,v in row.get('story_links',{}).items()},
+            'character_links':{ids[i]:v for i,v in row.get('character_links',{}).items()}})
+    if m['project'].get('cover_asset_id'):
+        project=core.handle(db,'PATCH',['projects',p],{'cover_asset_id':asset_ids[m['project']['cover_asset_id']]})
     for row in m['characters']:
         if row.get('cover_asset_id'):
             core.handle(db,'PATCH',['projects',p,'characters',ids[row['id']]],
                 {'revision':1,'cover_asset_id':asset_ids[row['cover_asset_id']]})
     for row in m['relations']:
-        data={**row,'source_id':ids[row['source_id']],'target_id':ids[row['target_id']]}
+        data={**row,'story_id':story_ids.get(row.get('story_id')),'source_id':ids[row['source_id']],'target_id':ids[row['target_id']]}
         relations.handle(db,'POST',['projects',p,'relationships'],data)
     canvas_storage.import_project_canvases(db, p, m, bundle)
-    return project, ids, story_ids
+    counts={key:db.execute(f'SELECT count(*) FROM {table} WHERE project_id=?',(p,)).fetchone()[0]
+            for key,table in [('characters','characters'),('stories','stories'),('relations','relationships'),
+                              ('timeline','timeline_events'),('assets','assets')]}
+    counts['canvases']=db.execute("SELECT count(*) FROM canvas_storage WHERE owner='project' AND project_id=? AND collection='projects' AND content IS NOT NULL",(p,)).fetchone()[0]
+    if any(count!=len(m.get(key,[])) for key,count in counts.items()): raise Error(422,'导入数量与预览不符')
+    return {**project,'counts':counts}, ids, story_ids

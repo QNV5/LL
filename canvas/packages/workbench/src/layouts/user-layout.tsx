@@ -7,6 +7,7 @@ import type { PluginLayout, PluginLayoutProps } from "@infinite-canvas/plugin-sd
 import { layouts, pages } from "@infinite-canvas/plugin-sdk/builtin";
 import type { RegisteredContribution, ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import type { PluginScope } from "@infinite-canvas/plugin-sdk/scope";
+import { useOwnerInfo } from "@workbench/pages/canvas/use-owner-info";
 import { AgentPanel } from "@workbench/components/agent/agent-panel";
 import { AppConfigModal } from "@workbench/components/layout/app-config-modal";
 import { AppSidebar } from "@workbench/components/layout/app-sidebar";
@@ -32,7 +33,7 @@ type NavigationEntry = Omit<PluginLayoutProps["items"][number], "label"> & {
     icon: ReactNode;
 };
 
-function LayoutFrame({ entry, parentSignal, fallback, ...props }: Pick<PluginLayoutProps, "items" | "actions" | "navigation" | "children"> & { entry: RegisteredContribution<PluginLayout>; parentSignal: AbortSignal; fallback: ReactNode }) {
+function LayoutFrame({ entry, parentSignal, fallback, brand, ...props }: Pick<PluginLayoutProps, "items" | "actions" | "navigation" | "children"> & { entry: RegisteredContribution<PluginLayout>; parentSignal: AbortSignal; fallback: ReactNode; brand: ReactNode }) {
     const viewId = useId();
     const [view, setView] = useState<{ entry: RegisteredContribution<PluginLayout>; scope: PluginScope; binding: ScopeBinding }>();
     useLayoutEffect(() => {
@@ -55,6 +56,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const tools = useContext(NavigationContext);
     const { pathname, search } = useLocation();
     const owner = readArchiveOwner(new URLSearchParams(search));
+    const ownerInfo = useOwnerInfo(owner);
     const canvasPath = canvasOwnerPath(owner);
     const brand = toolBrand(canvasPath);
     const ownerQuery = new URL(canvasPath, location.origin).search;
@@ -135,10 +137,10 @@ export default function UserLayout({ children }: { children: ReactNode }) {
             <div className="flex min-h-0 flex-1 overflow-hidden">
                 <div className="h-full min-w-0 flex-1 overflow-hidden">
                     {sidebar && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
-                        <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation}>{page}</LayoutFrame>
+                        <LayoutFrame brand={brand} entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation}>{page}</LayoutFrame>
                     </PluginBoundary> : standard}
                 </div>
-                <AgentPanel />
+                {(!owner || (ownerInfo?.name && !ownerInfo.archived)) && <AgentPanel />}
             </div>
             {createPortal(children, pageRoot)}
             <StorageNotice>{(noticeOpen) => <AppConfigModal noticeOpen={noticeOpen} />}</StorageNotice>

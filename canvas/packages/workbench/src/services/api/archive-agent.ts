@@ -1,3 +1,4 @@
+import { scopedEndpoint } from "./archive-worldview";
 import type { RunPluginArgs } from "./model-plugin";
 import { runTextAgent } from "./text-agent";
 
@@ -12,6 +13,7 @@ export async function getArchiveAgentModel(signal?: AbortSignal): Promise<Archiv
 
 export async function runArchiveAgent(model: ArchiveAgentModel, args: Omit<RunPluginArgs, "config" | "script" | "capability">) {
     if (!model.configured) throw new Error("ARCHIVE_AGENT_UNCONFIGURED");
+    const url = scopedEndpoint(endpoint);
     return runTextAgent(model.format === "chat" ? "chat-completions" : "responses", {
         ...args,
         capability: "text",
@@ -23,7 +25,7 @@ export async function runArchiveAgent(model: ArchiveAgentModel, args: Omit<RunPl
             reasoningEffort: "auto",
             systemPrompt: "",
         },
-    }, {}, (_url, init) => fetch(endpoint, {
+    }, {}, (_url, init) => fetch(url, {
         method: "POST",
         body: init?.body,
         signal: init?.signal ?? args.signal,

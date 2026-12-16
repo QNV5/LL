@@ -1,0 +1,2 @@
+# Optional local preview generator if ffmpeg is not installed on PATH.
+imageio-ffmpeg

@@ -8,17 +8,13 @@ from contextlib import closing
 from http.client import IncompleteRead, RemoteDisconnected
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, HTTPRedirectHandler, build_opener
+from urllib.request import Request, build_opener
 
-from archive_app.ai import ai_config
+from archive_app.ai import ai_config, worldview, usage
+from archive_app.ai.text import NoRedirect
 from archive_app.domain import core
 from archive_app.storage import media
 from archive_app.common import Error
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
 
 
 def multipart(fields, refs):
@@ -34,13 +30,14 @@ def multipart(fields, refs):
 
 def render(prompt, refs, options=None, expected_model=None):
     try:
-        base, model, key = ai_config.credentials()
+        config, base, key = ai_config.provider()
+        model = config['model']
     except ValueError as exc:
         raise Error(409, '请先在程序设置中配置生图接口') from exc
     if expected_model is not None and expected_model != model:
         raise Error(409, '生图模型配置已变更，请刷新画布')
     options = options or {}
-    fmt = ai_config.settings()['format']
+    fmt = config['format']
     headers = {'Authorization': 'Bearer ' + key} if key else {}
     content_type = 'application/json'
     body = None
@@ -72,23 +69,25 @@ def render(prompt, refs, options=None, expected_model=None):
     headers['Content-Type'] = content_type
     request = Request(base + endpoint, data=body or json.dumps(payload).encode(), headers=headers)
     try:
-        with build_opener(NoRedirect()).open(request, timeout=240) as response:
-            raw = response.read(30 * media.MIB + 1)
-        if len(raw) > 30 * media.MIB:
-            raise Error(502, '生图响应过大')
-        result = json.loads(raw)
-        if fmt == 'gemini':
-            parts = result['candidates'][0]['content']['parts']
-            encoded = next(p['inlineData']['data'] for p in parts if 'inlineData' in p)
-        elif fmt == 'openai':
-            encoded = result['data'][0]['b64_json']
-        else:
-            encoded = result['images'][0]
-        image = base64.b64decode(encoded, validate=True)
-        mime = media.detect(image[:512], '')
-        if not mime.startswith('image/') or len(image) > media.LIMIT['image']:
-            raise Error(502, '接口输出不是支持的图片或超过 20 MB')
-        return mime, image
+        with usage.track(model,{'prompt':prompt}) as call:
+            with build_opener(NoRedirect()).open(request, timeout=240) as response:
+                call.responded=True
+                raw = response.read(30 * media.MIB + 1)
+            if len(raw) > 30 * media.MIB:
+                raise Error(502, '生图响应过大')
+            result = call.result = json.loads(raw)
+            if fmt == 'gemini':
+                parts = result['candidates'][0]['content']['parts']
+                encoded = next(p['inlineData']['data'] for p in parts if 'inlineData' in p)
+            elif fmt == 'openai':
+                encoded = result['data'][0]['b64_json']
+            else:
+                encoded = result['images'][0]
+            image = base64.b64decode(encoded, validate=True)
+            mime = media.detect(image[:512], '')
+            if not mime.startswith('image/') or len(image) > media.LIMIT['image']:
+                raise Error(502, '接口输出不是支持的图片或超过 20 MB')
+            return mime, image
     except HTTPError as exc:
         raise Error(502, f'生图接口返回 HTTP {exc.code}，请检查模型、接口格式和参考图支持情况') from exc
     except (OSError, URLError, IncompleteRead) as exc:
@@ -104,7 +103,7 @@ def render(prompt, refs, options=None, expected_model=None):
         raise Error(502, '生图接口未返回有效图片，请检查所选模型和返回格式') from exc
 
 
-def canvas_images(body):
+def canvas_images(body, *, memory=None):
     if not isinstance(body, dict) or not isinstance(body.get('prompt'), str) or not body['prompt'].strip() or not isinstance(body.get('model'), str):
         raise Error(400, '请输入提示词并选择模型')
     count = body.get('count', 1)
@@ -127,7 +126,7 @@ def canvas_images(body):
     options = {key: body[key] for key in ('size', 'quality') if isinstance(body.get(key), str)}
     results = []
     for _ in range(count):
-        mime, image = render(body['prompt'], refs, options, expected_model=body['model'])
+        mime, image = render(worldview.background(memory) + body['prompt'], refs, options, expected_model=body['model'])
         results.append(f'data:{mime};base64,' + base64.b64encode(image).decode())
     return results
 
@@ -149,7 +148,7 @@ def generate(connect, path, project, body):
     reference_labels = []
     with closing(connect(path)) as db:
         db.execute('BEGIN')
-        media.project(db, project, True)
+        memory = core.get_project(db, project, write=True)['worldview']
         story = core.entity(db,'stories',project,sid) if sid else None
         cast = [core.entity(db,'characters',project,cid) for cid in ids]
         names = {character['id']: character['name'] for character in cast}
@@ -177,7 +176,7 @@ def generate(connect, path, project, body):
             with db.blobopen('asset_files','content',row['file_id'],readonly=True) as blob:
                 refs.append((row['mime'], blob.read()))
     with ai_config.for_database(path, image=True):
-        mime, data = render('\n'.join([prompt, *reference_labels]), refs)
+        mime, data = render(worldview.background(memory) + '\n'.join([prompt, *reference_labels]), refs)
     with closing(connect(path)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         asset = media.upload(db,project,{'name':'illustration.'+mime.split('/')[1], 'category':'cg', 'title':('插画 · '+title)[:250], 'story_id':sid, 'outfit':outfit},io.BytesIO(data),len(data))
