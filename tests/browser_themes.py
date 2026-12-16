@@ -38,7 +38,10 @@ def verify_liquid_material(page, app, base, characters, capture):
     page.mouse.move(700, 940)
     page.wait_for_timeout(150)
     refracted = header.screenshot(animations='disabled')
-    header.evaluate("el => el.style.backdropFilter = 'saturate(150%) blur(2px)'")
+    header.evaluate("""el => {
+      const style = getComputedStyle(el);
+      el.style.backdropFilter = `saturate(${parseFloat(style.getPropertyValue('--liquid-saturation'))}) blur(${parseFloat(style.getPropertyValue('--liquid-blur'))}px)`;
+    }""")
     plain = header.screenshot(animations='disabled')
     header.evaluate("el => el.style.removeProperty('backdrop-filter')")
     changed = page.evaluate("""async ([first, second]) => {
@@ -62,10 +65,16 @@ def verify_liquid_material(page, app, base, characters, capture):
     assert changed > 100, ('SVG lens did not change rendered background pixels', changed)
 
     # Resizing and route changes keep a bounded number of filters, rather than growing GPU layers.
-    for width in [820, 390, 1440]:
+    for width in [3840, 820, 390, 1440]:
         page.set_viewport_size({'width': width, 'height': 960})
         page.wait_for_timeout(70)
         assert page.locator('.liquid-filter-definitions filter').count() == 2
+        if width == 3840:
+            sample = page.locator('.liquid-filter-definitions feImage').first.evaluate("""async el => {
+              const image = new Image(); image.src = el.getAttribute('href'); await image.decode();
+              return {width: image.width, height: image.height};
+            }""")
+            assert sample['height'] >= 60 and sample['width'] * sample['height'] <= 196608, sample
     button = page.locator('[data-act=edit-char].primary').first
     box = button.bounding_box()
     x, y = box['x'] + box['width']/2, box['y'] + box['height']/2
@@ -74,6 +83,8 @@ def verify_liquid_material(page, app, base, characters, capture):
     page.wait_for_timeout(190)
     assert button.get_attribute('data-liquid-pressed') == 'true'
     assert float(button.evaluate('el => getComputedStyle(el).scale').split()[0]) > 1
+    assert button.bounding_box()['width'] - box['width'] <= 3.2
+    assert button.bounding_box()['height'] - box['height'] <= 3.2
     page.mouse.move(x + 12, y + 2)
     page.wait_for_timeout(40)
     assert abs(float(button.evaluate("el => el.style.getPropertyValue('--liquid-drag-x')").removesuffix('px'))) <= 4
@@ -82,6 +93,20 @@ def verify_liquid_material(page, app, base, characters, capture):
     assert not page.locator('[data-liquid-pressed]').count()
     assert not audit(page)
     page.locator('#cancel-dialog').click()
+    # Losing focus while Space is still held must not leave the button enlarged.
+    button.focus()
+    page.keyboard.down(' ')
+    page.keyboard.press('Tab')
+    assert not page.locator('[data-liquid-pressed]').count()
+    page.keyboard.up(' ')
+
+    # No-dispersion mode uses one displacement pass and still works after resize.
+    header.evaluate("el => el.style.setProperty('--liquid-dispersion', '0')")
+    page.set_viewport_size({'width': 1439, 'height': 960})
+    page.wait_for_function("() => document.querySelector('.liquid-filter-definitions filter')?.querySelectorAll('feDisplacementMap').length === 1")
+    header.evaluate("el => el.style.removeProperty('--liquid-dispersion')")
+    page.set_viewport_size({'width': 1440, 'height': 960})
+    page.wait_for_function("() => document.querySelector('.liquid-filter-definitions filter')?.querySelectorAll('feDisplacementMap').length === 3")
     button.focus()
     page.keyboard.down(' ')
     assert button.get_attribute('data-liquid-pressed') == 'true'

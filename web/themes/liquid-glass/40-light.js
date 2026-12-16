@@ -19,11 +19,13 @@
   const press = (element, pointerId, x, y) => {
     if (!element || !allowed() || pressed || element.closest('[inert]')) return;
     const rect = element.getBoundingClientRect();
-    const scale = 1 + Math.min(.1, 4 / Math.max(1, rect.height));
-    element.style.setProperty('--liquid-scale-x', scale);
-    element.style.setProperty('--liquid-scale-y', scale);
+    // 每个方向只增长约 2px，长按钮不会随高度比例被横向放大。
+    const scaleX = 1 + Math.min(.035, 2 / Math.max(1, rect.width));
+    const scaleY = 1 + Math.min(.045, 2 / Math.max(1, rect.height));
+    element.style.setProperty('--liquid-scale-x', scaleX);
+    element.style.setProperty('--liquid-scale-y', scaleY);
     element.setAttribute('data-liquid-pressed', 'true');
-    pressed = {element, pointerId, x, y, rect, scale};
+    pressed = {element, pointerId, x, y, rect, scaleX, scaleY};
   };
   const move = event => {
     if (!allowed()) return;
@@ -40,17 +42,18 @@
       release();
       return;
     }
-    const {element, rect, scale} = pressed;
+    const {element, rect, scaleX, scaleY} = pressed;
     // tanh 限制位移；随方向轻微拉伸，松开后由 CSS 阻尼曲线回弹。
     const dx = Math.tanh((event.clientX - pressed.x) / Math.max(1, rect.width / 3));
     const dy = Math.tanh((event.clientY - pressed.y) / Math.max(1, rect.height / 3));
-    element.style.setProperty('--liquid-drag-x', `${dx * 4}px`);
-    element.style.setProperty('--liquid-drag-y', `${dy * 4}px`);
-    element.style.setProperty('--liquid-scale-x', scale + Math.abs(dx) * .015);
-    element.style.setProperty('--liquid-scale-y', scale + Math.abs(dy) * .015);
+    element.style.setProperty('--liquid-drag-x', `${dx * 2}px`);
+    element.style.setProperty('--liquid-drag-y', `${dy * 2}px`);
+    element.style.setProperty('--liquid-scale-x', scaleX + Math.abs(dx) * Math.min(.01, 1 / Math.max(1, rect.width)));
+    element.style.setProperty('--liquid-scale-y', scaleY + Math.abs(dy) * Math.min(.01, 1 / Math.max(1, rect.height)));
   };
   document.addEventListener('pointermove', event => {
     if (!allowed()) return;
+    if (!pressed && !(event.target instanceof Element && event.target.closest('#side, .site-head, ' + selector))) return;
     lastMove = event;
     if (frame) return;
     frame = requestAnimationFrame(() => {
@@ -77,6 +80,12 @@
   window.addEventListener('pagehide', release);
   document.addEventListener('scroll', release, {capture: true, passive: true});
   document.addEventListener('close', release, true);
+  document.addEventListener('focusout', event => {
+    if (pressed?.element === event.target) release();
+  });
+  document.addEventListener('pointerout', event => {
+    if (!event.relatedTarget && pressed?.pointerId === event.pointerId) release();
+  }, {passive: true});
   document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
   for (const preference of [motion, transparency, colors]) preference.addEventListener('change', release);
 })();
