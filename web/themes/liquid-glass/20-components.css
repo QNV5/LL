@@ -7,28 +7,7 @@ h2 { font-weight: 650; }
 .work-label, .overline { color: var(--muted); }
 .overline { font-weight: 600; }
 
-.site-head { background: var(--panel); }
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .site-head {
-    background: var(--liquid-topbar);
-    -webkit-backdrop-filter: blur(var(--liquid-blur));
-    backdrop-filter: blur(var(--liquid-blur));
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .site-head { background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; }
-}
-
-#side { background: var(--sidebar-surface); }
 .nav-section h2 { font-weight: 650; }
-.nav-btn { border-radius: var(--liquid-control-radius); }
-.nav-btn:not(.active):hover { background: var(--panel); }
-.nav-btn.active {
-  color: var(--accent-hover);
-  background: var(--liquid-selected);
-  box-shadow: inset 0 0 0 1px var(--accent);
-  font-weight: 700;
-}
 
 :is(button, .button) {
   border-radius: var(--liquid-control-radius);

@@ -15,155 +15,105 @@ from tests.test_themes import PNG
 
 def verify_liquid_material(page, app, base, characters, capture):
     page.emulate_media(color_scheme='light', reduced_motion='no-preference', forced_colors='none')
-    page.set_viewport_size({'width': 1440, 'height': 960})
+    page.set_viewport_size({'width': 1440, 'height': 800})
     page.goto(base + characters)
-    page.locator('#side[data-liquid-refraction]').wait_for()
-    # A detailed background exposes actual refraction; a flat gradient cannot prove it.
-    wallpaper = page.evaluate("""() => {
-      const canvas = document.createElement('canvas'); canvas.width = 1440; canvas.height = 960;
-      const context = canvas.getContext('2d');
-      const gradient = context.createLinearGradient(0, 0, 1440, 960);
-      gradient.addColorStop(0, '#699dff'); gradient.addColorStop(.45, '#dab8ff'); gradient.addColorStop(1, '#7fe1bc');
-      context.fillStyle = gradient; context.fillRect(0, 0, 1440, 960);
-      context.strokeStyle = '#ffffff'; context.lineWidth = 3;
-      for (let x = 0; x < 1440; x += 32) { context.beginPath(); context.moveTo(x, 0); context.lineTo(x, 960); context.stroke(); }
-      for (let y = 0; y < 960; y += 32) { context.beginPath(); context.moveTo(0, y); context.lineTo(1440, y); context.stroke(); }
-      return canvas.toDataURL('image/png');
+    sidebar = page.locator('#side[data-liquid-selection]')
+    sidebar.wait_for()
+    page.evaluate('document.fonts.ready')
+    header = page.locator('.site-head')
+    assert 'blur(' in header.evaluate('el => getComputedStyle(el).backdropFilter')
+    assert 'blur(' in sidebar.evaluate('el => getComputedStyle(el).backdropFilter')
+    assert page.locator('.character-card').first.evaluate('el => getComputedStyle(el).backdropFilter') == 'none'
+
+    # The same capsule slides to the selected item even when routing rebuilds the buttons.
+    sidebar.evaluate("""side => {
+      side.addEventListener('transitionrun', event => {
+        if (event.pseudoElement === '::before' && event.propertyName === 'transform') {
+          side.setAttribute('data-test-capsule-moved', '');
+        }
+      });
     }""")
+    page.locator('#side [data-id=stories]').click()
+    page.locator('#side [data-id=stories][aria-current=page]').wait_for()
+    page.locator('#side[data-test-capsule-moved]').wait_for()
+    sidebar.evaluate('side => Promise.all(side.getAnimations({subtree: true}).map(animation => animation.finished))')
+    assert sidebar.evaluate("""side => {
+      const button = side.querySelector('[aria-current=page]').getBoundingClientRect();
+      const capsule = getComputedStyle(side, '::before');
+      const position = new DOMMatrix(capsule.transform);
+      return Math.abs(position.f + side.getBoundingClientRect().top + side.clientTop - side.scrollTop - button.top) < 1
+        && Math.abs(parseFloat(capsule.width) - button.width) < 1;
+    }""")
+
+    # A prominent action responds to the pointer and retains its native click and keyboard behavior.
+    page.locator('#side [data-id=characters]').click()
+    button = page.locator('[data-act=edit-char].primary').first
+    button.hover()
+    page.locator('[data-act=edit-char][data-liquid-highlight]').wait_for()
+    page.mouse.down()
+    page.wait_for_timeout(200)
+    assert float(button.evaluate('el => getComputedStyle(el).scale')) < 1
+    page.mouse.up()
+    page.locator('#editor[open]').wait_for()
+    page.locator('#cancel-dialog').click()
+    button.press('Space')
+    page.locator('#editor[open]').wait_for()
+    page.locator('#cancel-dialog').click()
+
+    # The toolbar becomes denser at the scroll edge.
+    page.set_viewport_size({'width': 1440, 'height': 460})
+    page.evaluate('scrollTo(0, 140)')
+    page.locator('.site-head[data-liquid-scrolled]').wait_for()
+    page.evaluate('scrollTo(0, 0)')
+    page.locator('.site-head[data-liquid-scrolled]').wait_for(state='detached')
+
     original = app.theme.read_config()
-    app.theme.update({'theme': 'liquid-glass', 'background': wallpaper})
+    try:
+        # A high-contrast custom wallpaper runs through the same theme and navigation.
+        wallpaper = page.evaluate("""() => {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 96;
+          const context = canvas.getContext('2d');
+          context.fillStyle = '#000'; context.fillRect(0, 0, 96, 96);
+          context.fillStyle = '#fff'; context.fillRect(0, 0, 48, 96);
+          return canvas.toDataURL('image/png');
+        }""")
+        app.theme.update({'theme': 'liquid-glass', 'background': wallpaper})
+        page.set_viewport_size({'width': 390, 'height': 850})
+        page.reload()
+        assert 'data:image/png' in page.evaluate("getComputedStyle(document.body,'::before').backgroundImage")
+        nav_toggle = page.locator('.nav-toggle')
+        nav_toggle.click()
+        sidebar.wait_for()
+        assert not audit(page)
+        if capture:
+            page.screenshot(path=str(capture / 'custom-background-mobile.png'), animations='disabled')
+        nav_toggle.click()
+        sidebar.wait_for(state='detached')
+
+        page.emulate_media(reduced_motion='reduce', contrast='more')
+        assert header.evaluate('el => getComputedStyle(el).backdropFilter') == 'none'
+        assert nav_toggle.evaluate('el => getComputedStyle(el).transitionDuration') == '0s'
+        page.emulate_media(contrast='no-preference', forced_colors='active')
+        assert header.evaluate('el => getComputedStyle(el).backdropFilter') == 'none'
+        page.emulate_media(forced_colors='none')
+        session = page.context.new_cdp_session(page)
+        session.send('Emulation.setEmulatedMedia', {'features': [
+            {'name': 'prefers-reduced-transparency', 'value': 'reduce'},
+        ]})
+        assert header.evaluate('el => getComputedStyle(el).backdropFilter') == 'none'
+        session.send('Emulation.setEmulatedMedia', {'features': []})
+        session.detach()
+    finally:
+        app.theme.config_path.write_text(json.dumps(original))
+
+    page.route('**/themes/liquid-glass/40-interaction.js*', lambda route: route.abort())
+    page.set_viewport_size({'width': 1440, 'height': 800})
     page.reload()
-    header = page.locator('.site-head[data-liquid-refraction]')
-    header.wait_for()
-    page.mouse.move(700, 940)
-    page.wait_for_timeout(150)
-    refracted = header.screenshot(animations='disabled')
-    header.evaluate("""el => {
-      const style = getComputedStyle(el);
-      el.style.backdropFilter = `saturate(${parseFloat(style.getPropertyValue('--liquid-saturation'))}) blur(${parseFloat(style.getPropertyValue('--liquid-blur'))}px)`;
-    }""")
-    plain = header.screenshot(animations='disabled')
-    header.evaluate("el => el.style.removeProperty('backdrop-filter')")
-    changed = page.evaluate("""async ([first, second]) => {
-      const pixels = async value => {
-        const image = new Image(); image.src = 'data:image/png;base64,' + value; await image.decode();
-        const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
-        const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
-        return {data: context.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height};
-      };
-      const a = await pixels(first), b = await pixels(second); let count = 0;
-      for (let y = 1; y < 14; y++) for (let x = 40; x < a.width - 40; x++) {
-        const i = (y * a.width + x) * 4;
-        if (Math.max(...[0,1,2].map(c => Math.abs(a.data[i+c] - b.data[i+c]))) > 4) count++;
-      }
-      return count;
-    }""", [base64.b64encode(refracted).decode(), base64.b64encode(plain).decode()])
-    if capture:
-        (capture / 'refraction-on.png').write_bytes(refracted)
-        (capture / 'refraction-off.png').write_bytes(plain)
-        page.screenshot(path=str(capture / 'custom-background-refraction.png'), animations='disabled')
-    assert changed > 100, ('SVG lens did not change rendered background pixels', changed)
-
-    # Resizing and route changes keep a bounded number of filters, rather than growing GPU layers.
-    for width in [3840, 820, 390, 1440]:
-        page.set_viewport_size({'width': width, 'height': 960})
-        page.wait_for_timeout(70)
-        assert page.locator('.liquid-filter-definitions filter').count() == 2
-        if width == 3840:
-            sample = page.locator('.liquid-filter-definitions feImage').first.evaluate("""async el => {
-              const image = new Image(); image.src = el.getAttribute('href'); await image.decode();
-              return {width: image.width, height: image.height};
-            }""")
-            assert sample['height'] >= 60 and sample['width'] * sample['height'] <= 196608, sample
-    button = page.locator('[data-act=edit-char].primary').first
-    box = button.bounding_box()
-    x, y = box['x'] + box['width']/2, box['y'] + box['height']/2
-    page.mouse.move(x, y)
-    page.mouse.down()
-    page.wait_for_timeout(190)
-    assert button.get_attribute('data-liquid-pressed') == 'true'
-    assert float(button.evaluate('el => getComputedStyle(el).scale').split()[0]) > 1
-    assert button.bounding_box()['width'] - box['width'] <= 3.2
-    assert button.bounding_box()['height'] - box['height'] <= 3.2
-    page.mouse.move(x + 12, y + 2)
-    page.wait_for_timeout(40)
-    assert abs(float(button.evaluate("el => el.style.getPropertyValue('--liquid-drag-x')").removesuffix('px'))) <= 4
-    page.mouse.up()
-    page.locator('#editor[open]').wait_for()
-    assert not page.locator('[data-liquid-pressed]').count()
-    assert not audit(page)
-    page.locator('#cancel-dialog').click()
-    # Losing focus while Space is still held must not leave the button enlarged.
-    button.focus()
-    page.keyboard.down(' ')
-    page.keyboard.press('Tab')
-    assert not page.locator('[data-liquid-pressed]').count()
-    page.keyboard.up(' ')
-
-    # No-dispersion mode uses one displacement pass and still works after resize.
-    header.evaluate("el => el.style.setProperty('--liquid-dispersion', '0')")
-    page.set_viewport_size({'width': 1439, 'height': 960})
-    page.wait_for_function("() => document.querySelector('.liquid-filter-definitions filter')?.querySelectorAll('feDisplacementMap').length === 1")
-    header.evaluate("el => el.style.removeProperty('--liquid-dispersion')")
-    page.set_viewport_size({'width': 1440, 'height': 960})
-    page.wait_for_function("() => document.querySelector('.liquid-filter-definitions filter')?.querySelectorAll('feDisplacementMap').length === 3")
-    button.focus()
-    page.keyboard.down(' ')
-    assert button.get_attribute('data-liquid-pressed') == 'true'
-    page.keyboard.up(' ')
-    page.locator('#editor[open]').wait_for()
-    page.locator('#cancel-dialog').click()
-
-    # Reduced motion disables feedback, and changing it during a press clears the state.
-    button.hover()
-    page.mouse.down()
-    page.emulate_media(reduced_motion='reduce')
-    page.wait_for_function("() => !document.querySelector('[data-liquid-pressed]')")
-    page.mouse.move(700, 940)
-    page.mouse.up()
-    button.hover()
-    page.mouse.down()
-    assert not page.locator('[data-liquid-pressed]').count()
-    page.mouse.move(700, 940)
-    page.mouse.up()
-    page.emulate_media(reduced_motion='no-preference')
-    session = page.context.new_cdp_session(page)
-    session.send('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-transparency', 'value': 'reduce'}]})
-    page.wait_for_function("() => !document.querySelector('[data-liquid-refraction]')")
-    assert header.count() == 0
-    assert page.locator('.site-head').evaluate('el => getComputedStyle(el).backdropFilter') == 'none'
-    session.send('Emulation.setEmulatedMedia', {'features': []})
-    page.locator('.site-head[data-liquid-refraction]').wait_for()
-    page.emulate_media(forced_colors='active')
-    page.wait_for_function("() => !document.querySelector('[data-liquid-refraction]')")
-    assert page.locator('.site-head').evaluate('el => getComputedStyle(el).backdropFilter') == 'none'
-    page.emulate_media(forced_colors='none')
-
-    # Native touch scrolling still works when a gesture starts on an interactive control.
-    page.set_viewport_size({'width': 390, 'height': 700})
-    page.goto(base + characters)
-    button = page.locator('[data-act=edit-char].primary').first
-    button.wait_for()
-    box = button.bounding_box()
-    x, y = box['x'] + box['width']/2, box['y'] + box['height']/2
-    session.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]})
-    for offset in [20, 40, 80, 120]:
-        session.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x, 'y': y-offset}]})
-        page.wait_for_timeout(35)
-    session.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
-    page.wait_for_timeout(100)
-    assert page.evaluate('scrollY') > 0
-    assert not page.locator('[data-liquid-pressed], #editor[open]').count()
-    session.detach()
-    app.theme.config_path.write_text(json.dumps(original))
-    page.set_viewport_size({'width': 1440, 'height': 960})
-    # The application keeps working when the optional lens script cannot load.
-    page.route('**/themes/liquid-glass/35-refraction.js*', lambda route: route.abort())
-    page.reload()
-    page.locator('[data-act=edit-char].primary').first.wait_for()
-    assert not page.locator('[data-liquid-refraction]').count()
-    assert 'blur(2px)' in page.locator('.site-head').evaluate('el => getComputedStyle(el).backdropFilter')
-    print(f'PASS: real refraction ({changed} changed edge pixels), press/keyboard, bounded filters, touch scrolling, reduced transparency/motion, forced colors and script fallback', flush=True)
+    active = page.locator('#side [aria-current=page]')
+    active.wait_for()
+    assert active.evaluate("el => getComputedStyle(el).backgroundColor") != 'rgba(0, 0, 0, 0)'
+    print('PASS: shared glass, navigation transition, pointer/keyboard, scroll edge, custom wallpaper and accessibility fallbacks', flush=True)
 
 
 def main():
