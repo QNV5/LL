@@ -1,10 +1,14 @@
-/* 液态玻璃：彩色背景透射、清晰边缘、柔和镜面高光。所有资源均为本地 CSS。 */
+/* 按 skill-liquid-glass 的 color → blur → lens 顺序做 Web 适配。 */
 :root {
   --panel-radius: 24px;
   --liquid-control-radius: 14px;
-  --liquid-blur: 28px;
-  --liquid-material: rgb(255 255 255 / 64%);
-  --liquid-navigation: rgb(255 255 255 / 46%);
+  --liquid-blur: 2px; /* 对应 skill 的 2dp 低模糊；保留背景细节。 */
+  --liquid-content-blur: 12px; /* 正文适当加厚，保护阅读。 */
+  --liquid-refraction-height: 12px; /* 折射边带不超过圆角半径。 */
+  --liquid-refraction-amount: 24px; /* 位移强度不超过组件短边。 */
+  --liquid-dispersion: 1.5px; /* RGB 三通道位移差，形成轻微彩边。 */
+  --liquid-material: rgb(255 255 255 / 58%);
+  --liquid-navigation: rgb(255 255 255 / 22%);
   --liquid-edge: rgb(255 255 255 / 78%);
   --liquid-shadow: 0 12px 36px rgb(34 57 97 / 12%), inset 0 1px 0 rgb(255 255 255 / 95%), inset 0 -1px 0 rgb(255 255 255 / 32%);
   --liquid-tint: rgb(255 255 255 / 22%);
@@ -25,13 +29,22 @@ body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-even
   :is(.site-head, #side, .panel, .tile, .project-card, .empty, dialog, #filters, .reload-notice) {
     background: linear-gradient(145deg, var(--liquid-tint), transparent 45%), var(--liquid-material);
     border-color: var(--liquid-edge);
-    -webkit-backdrop-filter: blur(var(--liquid-blur)) saturate(155%);
-    backdrop-filter: blur(var(--liquid-blur)) saturate(155%);
+    -webkit-backdrop-filter: saturate(150%) blur(var(--liquid-content-blur));
+    backdrop-filter: saturate(150%) blur(var(--liquid-content-blur));
   }
-  .site-head, #side {
+  :is(.site-head, #side) {
     background: radial-gradient(240px circle at var(--liquid-x, 50%) var(--liquid-y, 0%), var(--liquid-tint), transparent), var(--liquid-navigation);
+    -webkit-backdrop-filter: saturate(150%) blur(var(--liquid-blur));
+    backdrop-filter: saturate(150%) blur(var(--liquid-blur));
+  }
+  /* 三步效果合并到单条 SVG 链，避免 Chromium 混用 CSS 函数与 URL 时跳过位移。
+   * 仅折射背景，前景文字保持清晰；JS 不可用时停留在上面的低模糊。 */
+  :is(.site-head, #side)[data-liquid-refraction] {
+    -webkit-backdrop-filter: var(--liquid-lens);
+    backdrop-filter: var(--liquid-lens);
   }
 }
+.liquid-filter-definitions { position: fixed; width: 0; height: 0; overflow: hidden; pointer-events: none; }
 .site-head { margin: 12px 20px 0; top: 12px; border-radius: 24px; }
 .brand { letter-spacing: -.035em; }
 .brand-icon { border-radius: 13px; }
@@ -47,6 +60,19 @@ button:not(.primary, .nav-btn, .text-btn, .title-btn), .button:not(.primary) { b
 button:not(:disabled):active, .button:active { box-shadow: inset 0 2px 4px rgb(20 40 70 / 16%); }
 .primary { border-radius: 999px; }
 .text-btn, .title-btn { box-shadow: none; }
+/* 对应 skill 的按压放大 + tanh 阻尼拖动。只做视觉反馈，不接管点击或滚动。 */
+:is(button, .button):not(.text-btn, .title-btn) {
+  scale: 1; translate: 0 0;
+  transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease,
+    scale 420ms cubic-bezier(.22, 1.4, .36, 1), translate 420ms cubic-bezier(.22, 1.4, .36, 1);
+}
+:is(button, .button):not(.text-btn, .title-btn)[data-liquid-pressed] {
+  scale: var(--liquid-scale-x, 1.04) var(--liquid-scale-y, 1.04);
+  translate: var(--liquid-drag-x, 0px) var(--liquid-drag-y, 0px);
+  background-image: radial-gradient(120px circle at var(--liquid-x, 50%) var(--liquid-y, 50%), rgb(255 255 255 / 28%), transparent);
+  box-shadow: inset 0 1px 0 var(--liquid-edge), inset 0 -2px 6px rgb(25 40 70 / 12%), 0 5px 18px rgb(25 40 70 / 14%);
+  transition-duration: 150ms;
+}
 input, textarea, select { background-color: var(--liquid-material); }
 select option, select optgroup { background: var(--panel); color: var(--ink); }
 dialog { background-color: var(--panel); }
@@ -68,8 +94,8 @@ relationship-canvas canvas { background: var(--liquid-graph-surface); }
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --liquid-material: rgb(30 36 49 / 76%);
-    --liquid-navigation: rgb(29 35 49 / 60%);
+    --liquid-material: rgb(30 36 49 / 70%);
+    --liquid-navigation: rgb(29 35 49 / 42%);
     --liquid-edge: rgb(221 235 255 / 24%);
     --liquid-tint: rgb(211 231 255 / 10%);
     --liquid-shadow: 0 14px 40px rgb(0 0 0 / 26%), inset 0 1px 0 rgb(232 243 255 / 23%), inset 0 -1px 0 rgb(232 243 255 / 6%);
@@ -78,13 +104,18 @@ relationship-canvas canvas { background: var(--liquid-graph-surface); }
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  :is(.site-head, #side, .panel, .tile, .project-card, .empty, dialog, #filters, .reload-notice) {
+  :is(.site-head, #side, .panel, .tile, .project-card, .empty, dialog, #filters, .reload-notice),
+  :is(.site-head, #side)[data-liquid-refraction] {
     background: var(--panel); border-color: var(--line); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   button:not(.primary, .nav-btn, .text-btn, .title-btn), .button:not(.primary), input, textarea, select { background-color: var(--panel); }
   dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-@media (prefers-reduced-motion: reduce) { .nav-btn, button, .button { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  :is(button, .button):not(.text-btn, .title-btn),
+  :is(button, .button):not(.text-btn, .title-btn)[data-liquid-pressed] { transition: none; scale: 1; translate: 0 0; }
+}
 @media (forced-colors: active) {
-  :is(.site-head, #side, .panel, .tile, .project-card, .empty, dialog, #filters) { background: Canvas; border-color: CanvasText; box-shadow: none; backdrop-filter: none; }
+  :is(.site-head, #side, .panel, .tile, .project-card, .empty, dialog, #filters),
+  :is(.site-head, #side)[data-liquid-refraction] { background: Canvas; border-color: CanvasText; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
