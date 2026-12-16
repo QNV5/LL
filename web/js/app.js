@@ -1432,15 +1432,26 @@ async function aiSettingsPanel() {
       ${image ? btn('配置生图接口', 'image-settings') : ''}</div></section>`;
 }
 
-const themeLabel = name => name === 'default' ? '基础样式' : name === 'cathedral-glass' ? '暮光回廊' : name;
+const themeLabel = name => ({default: '基础样式', 'cathedral-glass': '暮光回廊', apple: 'Apple', 'liquid-glass': '液态玻璃'})[name] || name;
 async function appearancePanel() {
   const config = await api('/theme').catch(() => null);
   if (!config) return '<section class="panel"><h2>外观</h2><p>暂时无法读取主题，请刷新后重试。</p></section>';
   return `<section class="panel"><h2>外观</h2>
     <p class="muted">更改主题会重新加载当前页面，但不需要重启服务。</p>
+    ${config.allow_theme_changes === false ? '<p class="muted">外观修改已锁定。如需解锁，请将 config.json 中的 allow_theme_changes 设为 true。</p>' : ''}
     <form id="theme-form" aria-describedby="theme-error">
-      ${select('theme', '界面主题', Object.fromEntries(config.themes.map(name => [name, themeLabel(name)])), config.theme)}
-      <button class="primary" type="submit">应用主题</button>
+      <fieldset class="theme-controls" ${config.allow_theme_changes === false ? 'disabled' : ''}
+        data-capabilities="${esc(JSON.stringify(config.theme_details || {}))}">
+        ${select('theme', '界面主题', Object.fromEntries(config.themes.map(name => [name, config.theme_details?.[name]?.label || themeLabel(name)])), config.theme)}
+        <div class="theme-background-controls" ${config.theme_details?.[config.theme]?.allow_custom_background ? '' : 'hidden'}>
+          <label class="field">自定义背景图片<input type="file" name="background" accept="image/png,image/jpeg,image/webp,image/gif" aria-describedby="background-help"></label>
+          <p class="muted" id="background-help">PNG、JPEG、WebP、GIF，最大 4 MiB。${config.has_background ? '已保存自定义背景，切换到支持的主题时继续使用。' : '未选择图片时使用主题自带背景。'}</p>
+          <img class="theme-background-preview" alt="待应用的背景图片预览" hidden>
+        </div>
+        ${config.has_background ? '<label class="theme-background-reset"><input type="checkbox" name="clear_background">移除已保存的背景图片</label>' : ''}
+        <p class="muted theme-background-unavailable" ${config.theme_details?.[config.theme]?.allow_custom_background ? 'hidden' : ''}>此主题未开放背景修改，使用主题自带背景。</p>
+        <button class="primary" type="submit">应用主题</button>
+      </fieldset>
     </form><p class="form-error theme-error" id="theme-error" role="alert" hidden></p></section>`;
 }
 document.addEventListener('submit', async event => {
@@ -1449,20 +1460,63 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   const {theme} = form.elements;
   const button = form.querySelector('button[type="submit"]');
-  if (button.disabled) return;
+  const controls = form.querySelector('fieldset');
+  if (controls.disabled) return;
   const error = $('#theme-error');
   error.hidden = true;
   const name = theme.value;
-  theme.disabled = button.disabled = true;
+  const file = form.elements.background.files[0];
+  const allowed = JSON.parse(controls.dataset.capabilities)[name]?.allow_custom_background;
+  const clear = form.elements.clear_background?.checked;
+  controls.disabled = true;
   button.textContent = '正在应用…';
   try {
-    await api('/theme', 'PATCH', {theme: name});
+    const body = {theme: name};
+    if (clear) body.background = null;
+    else if (allowed && file) body.background = await readThemeBackground(file);
+    await api('/theme', 'PATCH', body);
     location.reload();
   } catch (err) {
     error.textContent = err.message;
     error.hidden = false;
-    theme.disabled = button.disabled = false;
+    controls.disabled = false;
     button.textContent = '应用主题';
+  }
+});
+
+const readThemeBackground = file => new Promise((resolve, reject) => {
+  if (file.size > 4 * 1024 * 1024) return reject(new Error('背景图片不能超过 4 MiB'));
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) return reject(new Error('请选择 PNG、JPEG、WebP 或 GIF 图片'));
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(new Error('无法读取背景图片，请重新选择'));
+  reader.readAsDataURL(file);
+});
+
+document.addEventListener('change', async event => {
+  const form = event.target.closest('#theme-form');
+  if (!form) return;
+  const controls = form.querySelector('fieldset');
+  const allowed = JSON.parse(controls.dataset.capabilities)[form.elements.theme.value]?.allow_custom_background;
+  form.querySelector('.theme-background-controls').hidden = !allowed;
+  form.querySelector('.theme-background-unavailable').hidden = !!allowed;
+  if (event.target.name !== 'background') return;
+  const preview = form.querySelector('.theme-background-preview');
+  const file = event.target.files[0];
+  const error = $('#theme-error');
+  preview.hidden = true;
+  error.hidden = true;
+  if (!file) return;
+  try {
+    const image = await readThemeBackground(file);
+    if (form.elements.background.files[0] !== file) return;
+    preview.src = image;
+    preview.hidden = false;
+    if (form.elements.clear_background) form.elements.clear_background.checked = false;
+  } catch (err) {
+    error.textContent = err.message;
+    error.hidden = false;
+    event.target.value = '';
   }
 });
 

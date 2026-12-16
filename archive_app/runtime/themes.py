@@ -1,4 +1,6 @@
 """读取和保存外观设置，以普通文件引用覆盖基础样式。"""
+import base64
+import binascii
 import json
 import logging
 import os
@@ -12,6 +14,8 @@ from archive_app.common import Error
 
 
 class Theme:
+    MAX_BACKGROUND = 4 * 1024 * 1024
+
     def __init__(self, root):
         self.config_path = Path(root) / 'config.json'
         self.parent = (Path(root) / 'web' / 'themes').resolve()
@@ -47,21 +51,87 @@ class Theme:
             logging.warning('主题配置不可用，使用基础样式', exc_info=True)
         return 'default'
 
+    def metadata(self, name):
+        if name == 'default':
+            return {'label': '基础样式', 'allow_custom_background': True}
+        try:
+            data = json.loads((self.parent / name / 'theme.json').read_text(encoding='utf-8-sig'))
+            if isinstance(data, dict):
+                return {'label': data.get('label', name) if isinstance(data.get('label', name), str) else name,
+                        'allow_custom_background': data.get('allow_custom_background') is True}
+        except (OSError, ValueError):
+            pass
+        return {'label': name, 'allow_custom_background': False}
+
+    @classmethod
+    def validate_background(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str) or len(value) > (cls.MAX_BACKGROUND + 2) // 3 * 4 + 64:
+            raise Error(400, '背景图片不能超过 4 MiB')
+        match = re.fullmatch(r'data:image/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)', value)
+        if not match:
+            raise Error(400, '请选择 PNG、JPEG、WebP 或 GIF 图片')
+        try:
+            raw = base64.b64decode(match[2], validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise Error(400, '背景图片编码无效') from exc
+        valid = {'png': raw.startswith(b'\x89PNG\r\n\x1a\n'),
+                 'jpeg': raw.startswith(b'\xff\xd8\xff'),
+                 'webp': raw.startswith(b'RIFF') and raw[8:12] == b'WEBP',
+                 'gif': raw.startswith((b'GIF87a', b'GIF89a'))}
+        if not raw or len(raw) > cls.MAX_BACKGROUND or not valid[match[1]]:
+            raise Error(400, '背景图片格式或大小无效（最大 4 MiB）')
+        return value
+
     def settings(self):
         names = self.available()
-        return {'theme': self.current(names), 'themes': names}
+        try:
+            config = self.read_config()
+        except (OSError, ValueError):
+            config = {}
+        return {'theme': self.current(names), 'themes': names,
+                'theme_details': {name: self.metadata(name) for name in names},
+                'allow_theme_changes': config.get('allow_theme_changes', True) is not False,
+                'has_background': bool(config.get('theme_background'))}
+
+    def background_css(self):
+        try:
+            config = self.read_config()
+            name = self.current(self.available())
+            if not self.metadata(name)['allow_custom_background']:
+                return b''
+            image = self.validate_background(config.get('theme_background'))
+        except (OSError, ValueError, Error):
+            return b''
+        if not image:
+            return b''
+        return ("body { isolation: isolate; background: transparent; min-height: 100dvh; }\n"
+                "body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; "
+                "background: linear-gradient(var(--custom-background-overlay, #10182826), "
+                "var(--custom-background-overlay, #10182826)), url('" + image + "') center / cover no-repeat; }").encode('utf-8')
 
     def update(self, body):
         name = body.get('theme') if isinstance(body, dict) else None
         with self.lock:
             names = self.available()
-            if not isinstance(name, str) or name not in names:
-                raise Error(400, '请选择列表中的主题')
             tmp_path = None
             try:
                 config = self.read_config()
-                if config.get('theme') != name:
-                    config['theme'] = name
+                if config.get('allow_theme_changes', True) is False:
+                    raise Error(403, '外观修改已锁定，请在 config.json 中允许修改后重试')
+                if name is None and isinstance(body, dict):
+                    name = self.current(names)
+                if not isinstance(name, str) or name not in names:
+                    raise Error(400, '请选择列表中的主题')
+                updated = dict(config, theme=name)
+                if 'background' in body:
+                    background = self.validate_background(body['background'])
+                    if background is not None and not self.metadata(name)['allow_custom_background']:
+                        raise Error(403, '当前主题不允许修改背景图片')
+                    updated['theme_background'] = background
+                if updated != config:
+                    config = updated
                     with NamedTemporaryFile(mode='w', encoding='utf-8',
                                             dir=self.config_path.parent, delete=False) as tmp:
                         tmp_path = Path(tmp.name)
@@ -79,15 +149,13 @@ class Theme:
                         tmp_path.unlink(missing_ok=True)
                     except OSError:
                         logging.warning('无法删除主题配置临时文件', exc_info=True)
-            return {'theme': name, 'themes': names}
+            return self.settings()
 
     def references(self):
         name = self.current(self.available())
-        if name == 'default':
-            return ''
         directory = self.parent / name
         tags = []
-        for file in sorted(directory.rglob('*')):
+        for file in sorted(directory.rglob('*')) if name != 'default' else []:
             if file.suffix.lower() not in ('.css', '.js') or not file.is_file() or not file.resolve().is_relative_to(directory):
                 continue
             try:
@@ -100,6 +168,8 @@ class Theme:
                 tags.append(f'<link rel="stylesheet" data-theme-file href="{url}">')
             else:
                 tags.append(f'<script defer data-theme-file src="{url}"></script>')
+        if self.background_css():
+            tags.append('<link rel="stylesheet" data-theme-background href="/api/theme/background.css">')
         return '\n'.join(tags)
 
     def html(self, data):

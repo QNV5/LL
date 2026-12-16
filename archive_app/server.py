@@ -289,6 +289,17 @@ class Handler(BaseHTTPRequestHandler):
         if parts==['status'] and method=='GET':
             with ai_config.for_database(self.server.db_path):
                 return self.payload(200,{'openai_configured':ai_config.settings()['configured'], 'edition':'local', 'version':release_version()})
+        if parts == ['theme', 'background.css']:
+            if method != 'GET':
+                raise Error(405, '不支持此操作')
+            data = self.server.theme.background_css()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/css; charset=utf-8')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            if self.command != 'HEAD':
+                self.wfile.write(data)
+            return
         if parts == ['theme']:
             if method == 'GET':
                 return self.payload(200, self.server.theme.settings())
@@ -296,7 +307,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise Error(405, '不支持此操作')
             if self.headers.get_content_type() != 'application/json':
                 raise Error(415, '需要 JSON 请求')
-            body = json.loads(self.rfile.read(self.length(4096)))
+            body = json.loads(self.rfile.read(self.length(6 * 1024 * 1024)))
             return self.payload(200, self.server.theme.update(body))
         if parts==['backups','restore'] and method=='POST':
             return self.payload(200, backups.restore_copy(self.server.db_path,self.rfile,self.length(16*1024**3)))

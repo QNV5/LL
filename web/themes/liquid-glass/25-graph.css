@@ -1,0 +1,41 @@
+:root {
+  --graph-edge: #687991;
+  --graph-selected: #005ac7;
+  --graph-label: #27364b;
+  --graph-label-bg: #fff;
+  --graph-node: #536783;
+  --graph-node-border: #344c6d;
+  --graph-node-text: #fff;
+  --graph-text: #1d1d1f;
+  --graph-muted: #555c68;
+  --graph-group-fill: rgb(0 90 199 / 5%);
+  --graph-group-border: #76849c;
+  --liquid-graph-surface: #f8faff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --graph-edge: #8499b5;
+    --graph-selected: #8ac2ff;
+    --graph-label: #dce9fb;
+    --graph-label-bg: #292f3a;
+    --graph-node: #455b78;
+    --graph-node-border: #8da5c4;
+    --graph-node-text: #fff;
+    --graph-selected-node-text: #10233c;
+    --graph-text: #f5f5f7;
+    --graph-muted: #b8bcc5;
+    --graph-group-fill: rgb(138 194 255 / 8%);
+    --graph-group-border: #7f92aa;
+    --liquid-graph-surface: #20232a;
+  }
+}
+
+relationship-canvas canvas, .graph {
+  background: var(--liquid-graph-surface);
+  border-radius: var(--panel-radius);
+}
+relationship-canvas output { color: var(--muted); font-variant-numeric: tabular-nums; }
+relationship-canvas .canvas-detail { overflow-wrap: anywhere; }
+.graph text { fill: var(--graph-text); }
+.graph .edge-label { fill: var(--graph-label); stroke: var(--graph-label-bg); }

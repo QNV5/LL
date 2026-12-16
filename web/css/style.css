@@ -38,6 +38,16 @@
 * {
   box-sizing: border-box;
 }
+/* 隐藏导航滚动条，保留滚轮、触屏和键盘滚动。 */
+#side { scrollbar-width: none !important; }
+#side::-webkit-scrollbar { display: none; }
+.theme-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; width: 100%; min-width: 0; border: 0; padding: 0; margin: 0; }
+.theme-background-controls, .theme-background-reset, .theme-background-unavailable { flex: 1 0 100%; min-width: 0; }
+.theme-background-controls[hidden], .theme-background-unavailable[hidden] { display: none; }
+.theme-controls input[type=file] { width: 100%; max-width: 100%; }
+.theme-background-reset { display: flex; align-items: center; gap: 8px; }
+.theme-background-reset input { width: auto; }
+.theme-background-preview { width: min(100%, 360px); height: 150px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); }
 body {
   margin: 0;
 }
