@@ -37,7 +37,7 @@ class DesktopHandler(server.Handler):
                 raise server.Error(403, '仅接受本机访问')
             if path == '/releases.json':
                 shared = json.loads((server.WEB / 'releases.json').read_text(encoding='utf-8'))
-                return self.payload(200, desktop_releases() + shared)
+                return self.payload(200, shared[:1] + desktop_releases() + shared[1:])
             data = (ASSETS / 'desktop.css').read_bytes()
             self.send_response(200)
             self.send_header('Content-Type', 'text/css; charset=utf-8')
@@ -50,8 +50,7 @@ class DesktopHandler(server.Handler):
 
     def payload(self, status, value):
         if status == 200 and urlsplit(self.path).path == '/api/status':
-            value = {**value, 'edition': 'desktop', 'core_version': value['version'],
-                     'version': desktop_releases()[0]['version']}
+            value = {**value, 'edition': 'desktop', 'core_version': value['version']}
         return super().payload(status, value)
 
     def log_message(self, format, *args):
@@ -62,19 +61,21 @@ class DesktopHandler(server.Handler):
 class DesktopBackend:
     def __init__(self, directory):
         self.directory = Path(directory)
-        self.database = self.directory / 'archive.sqlite3'
+        self.original_db = self.directory / 'archive.sqlite3'
+        self.database = self.original_db
         self.app = None
         self.threads = []
 
     def start(self):
+        self.database = backups.selected_path(self.original_db)
         server.initialize(self.database)
         # Let Windows select a free loopback port, even if the web edition runs.
         self.app = server.ArchiveServer(('127.0.0.1', 0), DesktopHandler)
         self.app.theme = DesktopTheme(self.app.theme)
+        self.app.original_db = self.original_db
         self.app.db_path = self.database
         self.app.update_stop = threading.Event()
         self.app.ui_version = server.frontend_versions()
-        self.app.ui_version['version'] = desktop_releases()[0]['version']
         for target, args, name in (
             (self.app.serve_forever, (), 'desktop-http'),
             (server.background, (self.database, self.app.update_stop), 'desktop-analysis'),
